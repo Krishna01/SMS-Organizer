@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MessageMetaEntity::class,
         ReminderEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SmsManagerDatabase : RoomDatabase() {
@@ -89,6 +89,15 @@ abstract class SmsManagerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `fromLocation` TEXT")
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `toLocation` TEXT")
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `journeyTimeDisplay` TEXT")
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `lastNotifiedAt` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var instance: SmsManagerDatabase? = null
 
@@ -99,7 +108,7 @@ abstract class SmsManagerDatabase : RoomDatabase() {
                     SmsManagerDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

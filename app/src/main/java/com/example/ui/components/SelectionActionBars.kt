@@ -68,6 +68,7 @@ fun SenderSelectionTopBar(
     allPinned: Boolean,
     allMuted: Boolean,
     anyUnread: Boolean,
+    showPinAction: Boolean = true,
     onClearSelection: () -> Unit,
     onPinToggle: () -> Unit,
     onArchive: () -> Unit,
@@ -120,17 +121,19 @@ fun SenderSelectionTopBar(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onPinToggle,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("sender_action_pin")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PushPin,
-                            contentDescription = if (allPinned) "Unpin sender" else "Pin sender",
-                            tint = cs.onPrimaryContainer
-                        )
+                    if (showPinAction) {
+                        IconButton(
+                            onClick = onPinToggle,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("sender_action_pin")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PushPin,
+                                contentDescription = if (allPinned) "Unpin sender" else "Pin sender",
+                                tint = cs.onPrimaryContainer
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onArchive,

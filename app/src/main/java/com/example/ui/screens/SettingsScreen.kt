@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +32,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.WarningAmber
@@ -56,11 +61,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.SenderMetaEntity
 import com.example.model.ThemeMode
 import com.example.model.ThemePalette
 import com.example.ui.theme.LocalSmsSemanticColors
@@ -71,10 +78,12 @@ import com.example.ui.viewmodel.SmsUiState
 fun SettingsScreen(
     uiState: SmsUiState,
     blockedCount: Int,
+    mutedSenders: List<SenderMetaEntity>,
     snackbarHostState: SnackbarHostState,
     onNavigateBack: () -> Unit,
     onOpenManageOtps: () -> Unit,
     onOpenBlocked: () -> Unit,
+    onUnmuteSender: (String) -> Unit,
     onRequestDefaultSms: () -> Unit,
     onRequestPermissions: () -> Unit,
     onSelectThemePalette: (ThemePalette) -> Unit,
@@ -83,6 +92,7 @@ fun SettingsScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val semantics = LocalSmsSemanticColors.current
+    val context = LocalContext.current
     val prefs = uiState.preferences
 
     Scaffold(
@@ -320,6 +330,145 @@ fun SettingsScreen(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = cs.surface),
+                    border = BorderStroke(1.dp, semantics.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable {
+                            if (!uiState.hasNotificationPermission) {
+                                onRequestPermissions()
+                            } else {
+                                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    }
+                                } else {
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = android.net.Uri.fromParts("package", context.packageName, null)
+                                    }
+                                }
+                                runCatching { context.startActivity(intent) }
+                            }
+                        }
+                        .testTag("settings_notifications_row")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = cs.primaryContainer,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = cs.onPrimaryContainer,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (uiState.hasNotificationPermission) {
+                                    "Notification Channels"
+                                } else {
+                                    "Enable SMS & Reminder Alerts"
+                                },
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = if (uiState.hasNotificationPermission) {
+                                    "Personal, OTPs, Transactions, Promotions & Due Reminders"
+                                } else {
+                                    "Tap to grant notification permission for SMS & due alerts"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open Notification Channels",
+                            tint = cs.onSurfaceVariant
+                        )
+                    }
+                }
+                if (mutedSenders.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = cs.surface),
+                        border = BorderStroke(1.dp, semantics.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsOff,
+                                    contentDescription = null,
+                                    tint = cs.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Muted Senders (${mutedSenders.size})",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "Messages arrive silently with no notification",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            mutedSenders.forEachIndexed { idx, sender ->
+                                if (idx > 0) HorizontalDivider()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = sender.displayName,
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        if (sender.address != sender.displayName) {
+                                            Text(
+                                                text = sender.address,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = cs.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { onUnmuteSender(sender.normalizedAddress) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.testTag("settings_unmute_${sender.normalizedAddress}")
+                                    ) {
+                                        Text("Unmute")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // 3. Theme Studio Section (All 4 Themes + Mode Posture)
@@ -404,7 +553,7 @@ fun SettingsScreen(
                 ) {
                     if (prefs.senderCategoryOverrides.isEmpty()) {
                         Text(
-                            text = "No manual sender overrides yet. Long-press any conversation in your inbox to pin a sender to a specific tab.",
+                            text = "No manual sender overrides yet. Open any chat and tap its category chip or Move to assign a sender to a specific tab.",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp)
@@ -426,7 +575,7 @@ fun SettingsScreen(
                                             style = MaterialTheme.typography.titleSmall
                                         )
                                         Text(
-                                            text = "Pinned to ${cat.label}",
+                                            text = "Assigned to ${cat.label}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = cs.primary
                                         )

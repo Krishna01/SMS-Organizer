@@ -35,6 +35,8 @@ class UserPreferencesRepository(private val context: Context) {
         val SENSITIVE_OTP_CLIPBOARD = booleanPreferencesKey("sensitive_otp_clipboard")
         val LAST_OTP_SWEEP_TS = longPreferencesKey("last_otp_sweep_ts")
         val LAST_OTP_SWEEP_COUNT = intPreferencesKey("last_otp_sweep_count")
+        val LAST_BACKUP_TS = longPreferencesKey("last_backup_ts")
+        val LAST_BACKUP_SUMMARY = stringPreferencesKey("last_backup_summary")
         val SENDER_OVERRIDES_JSON = stringPreferencesKey("sender_overrides_json")
     }
 
@@ -50,6 +52,8 @@ class UserPreferencesRepository(private val context: Context) {
         val sensitiveClip = prefs[Keys.SENSITIVE_OTP_CLIPBOARD] ?: true
         val lastSweepTs = prefs[Keys.LAST_OTP_SWEEP_TS] ?: 0L
         val lastSweepCount = prefs[Keys.LAST_OTP_SWEEP_COUNT] ?: 0
+        val lastBackupTs = prefs[Keys.LAST_BACKUP_TS] ?: 0L
+        val lastBackupSummary = prefs[Keys.LAST_BACKUP_SUMMARY].orEmpty()
         val overrides = decodeOverrides(prefs[Keys.SENDER_OVERRIDES_JSON])
 
         UserPreferences(
@@ -60,6 +64,8 @@ class UserPreferencesRepository(private val context: Context) {
             sensitiveOtpClipboard = sensitiveClip,
             lastOtpSweepTimestamp = lastSweepTs,
             lastOtpSweepCount = lastSweepCount,
+            lastBackupTimestamp = lastBackupTs,
+            lastBackupSummary = lastBackupSummary,
             senderCategoryOverrides = overrides
         )
     }
@@ -90,6 +96,33 @@ class UserPreferencesRepository(private val context: Context) {
         context.smsPrefsDataStore.edit {
             it[Keys.LAST_OTP_SWEEP_TS] = timestamp
             it[Keys.LAST_OTP_SWEEP_COUNT] = deletedCount
+        }
+    }
+
+    suspend fun recordBackup(summary: String, timestamp: Long = System.currentTimeMillis()) {
+        context.smsPrefsDataStore.edit {
+            it[Keys.LAST_BACKUP_TS] = timestamp
+            it[Keys.LAST_BACKUP_SUMMARY] = summary
+        }
+    }
+
+    suspend fun restorePreferences(
+        themePalette: ThemePalette,
+        themeMode: ThemeMode,
+        autoDeleteOtpsEnabled: Boolean,
+        autoMarkReadOnOtpCopy: Boolean,
+        sensitiveOtpClipboard: Boolean,
+        senderCategoryOverrides: Map<String, SmsCategory>
+    ) {
+        context.smsPrefsDataStore.edit { prefs ->
+            prefs[Keys.THEME_PALETTE] = themePalette.name
+            prefs[Keys.THEME_MODE] = themeMode.name
+            prefs[Keys.AUTO_DELETE_OTPS] = autoDeleteOtpsEnabled
+            prefs[Keys.AUTO_MARK_READ_ON_OTP_COPY] = autoMarkReadOnOtpCopy
+            prefs[Keys.SENSITIVE_OTP_CLIPBOARD] = sensitiveOtpClipboard
+            prefs[Keys.SENDER_OVERRIDES_JSON] = json.encodeToString(
+                senderCategoryOverrides.mapValues { it.value.name }
+            )
         }
     }
 

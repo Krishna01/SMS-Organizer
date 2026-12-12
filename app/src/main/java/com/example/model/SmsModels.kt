@@ -14,6 +14,14 @@ enum class InboxTab(val label: String) {
     PROMOTIONS("Promotions")
 }
 
+enum class SearchCategoryFilter(val label: String, val category: SmsCategory?) {
+    ALL("All", null),
+    PERSONAL("Personal", SmsCategory.PERSONAL),
+    TRANSACTIONS("Transactions", SmsCategory.TRANSACTIONS),
+    PROMOTIONS("Promotions", SmsCategory.PROMOTIONS),
+    OTPS("OTPs", SmsCategory.OTPS)
+}
+
 enum class SmsDeliveryStatus {
     NONE,
     SENDING,
@@ -125,6 +133,8 @@ data class UserPreferences(
     val sensitiveOtpClipboard: Boolean = true,
     val lastOtpSweepTimestamp: Long = 0L,
     val lastOtpSweepCount: Int = 0,
+    val lastBackupTimestamp: Long = 0L,
+    val lastBackupSummary: String = "",
     val senderCategoryOverrides: Map<String, SmsCategory> = emptyMap()
 )
 

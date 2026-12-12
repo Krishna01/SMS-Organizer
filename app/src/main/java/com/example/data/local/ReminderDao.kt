@@ -14,6 +14,9 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders")
     suspend fun getAllSync(): List<ReminderEntity>
 
+    @Query("SELECT * FROM reminders WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ReminderEntity?
+
     @Query("SELECT * FROM reminders WHERE smsId = :smsId LIMIT 1")
     suspend fun findBySmsId(smsId: Long): ReminderEntity?
 
@@ -26,8 +29,11 @@ interface ReminderDao {
     @Query("UPDATE reminders SET isCompleted = :completed WHERE id = :id")
     suspend fun setCompleted(id: Long, completed: Boolean)
 
-    @Query("UPDATE reminders SET snoozedUntil = :snoozedUntil WHERE id = :id")
+    @Query("UPDATE reminders SET snoozedUntil = :snoozedUntil, lastNotifiedAt = 0 WHERE id = :id")
     suspend fun setSnoozedUntil(id: Long, snoozedUntil: Long)
+
+    @Query("UPDATE reminders SET lastNotifiedAt = :timestamp WHERE id = :id")
+    suspend fun setLastNotifiedAt(id: Long, timestamp: Long)
 
     @Query("DELETE FROM reminders WHERE id = :id")
     suspend fun deleteById(id: Long)

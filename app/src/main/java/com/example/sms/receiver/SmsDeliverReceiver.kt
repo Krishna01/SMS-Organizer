@@ -49,7 +49,10 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             try {
                 val repository = SmsRepository(appContext)
                 val prefs = UserPreferencesRepository(appContext).getCurrentPreferences()
-                val senderMetaDao = SmsManagerDatabase.getInstance(appContext).senderMetaDao()
+                val db = SmsManagerDatabase.getInstance(appContext)
+                val senderMetaDao = db.senderMetaDao()
+                val reminderDao = db.reminderDao()
+                val messageMetaDao = db.messageMetaDao()
 
                 for ((sender, bodyBuilder) in groupedBySender) {
                     val fullBody = bodyBuilder.toString()
@@ -66,8 +69,59 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                         read = isBlocked
                     )
 
+                    val (displayName, isSavedContact) = repository.resolveContactInfo(sender)
+
+                    // Auto-extract travel/bill reminders for non-blocked incoming SMS
+                    if (!isBlocked && inserted.messageId > 0L) {
+                        val parsed = com.example.domain.ReminderParser.parse(
+                            address = sender,
+                            displayName = displayName,
+                            body = fullBody,
+                            referenceTimestamp = timestamp
+                        )
+                        if (parsed != null && reminderDao.findBySmsId(inserted.messageId) == null) {
+                            val reminderId = reminderDao.upsert(
+                                com.example.data.local.ReminderEntity(
+                                    smsId = inserted.messageId,
+                                    threadId = inserted.threadId,
+                                    address = sender,
+                                    displayName = displayName,
+                                    type = parsed.type.code,
+                                    title = parsed.title,
+                                    subtitle = parsed.subtitle,
+                                    amountDisplay = parsed.amountDisplay,
+                                    minDueDisplay = parsed.minDueDisplay,
+                                    pnr = parsed.pnr,
+                                    fromLocation = parsed.fromLocation,
+                                    toLocation = parsed.toLocation,
+                                    journeyTimeDisplay = parsed.journeyTimeDisplay,
+                                    dueTimestamp = parsed.dueTimestamp
+                                )
+                            )
+                            val existingMeta = messageMetaDao.getBySmsId(inserted.messageId)
+                            messageMetaDao.upsert(
+                                (existingMeta ?: com.example.data.local.MessageMetaEntity(
+                                    smsId = inserted.messageId,
+                                    threadId = inserted.threadId,
+                                    address = sender,
+                                    displayName = displayName,
+                                    body = fullBody,
+                                    timestamp = timestamp,
+                                    isIncoming = true
+                                )).copy(
+                                    hasReminder = true,
+                                    updatedAt = System.currentTimeMillis()
+                                )
+                            )
+                            com.example.sms.worker.ReminderNotificationScheduler.scheduleForReminder(
+                                context = appContext,
+                                reminderId = reminderId,
+                                dueTimestamp = parsed.dueTimestamp
+                            )
+                        }
+                    }
+
                     if (!isBlocked && !isMuted) {
-                        val (displayName, isSavedContact) = repository.resolveContactInfo(sender)
                         val classification = SmsClassifierEngine.classify(
                             address = sender,
                             body = fullBody,

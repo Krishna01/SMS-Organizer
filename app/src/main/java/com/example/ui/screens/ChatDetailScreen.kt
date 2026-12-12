@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -40,6 +41,9 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -111,6 +115,8 @@ fun ChatDetailScreen(
     onArchiveMessages: (List<SmsMessageItem>) -> Unit,
     onAddReminderFromMessage: (SmsMessageItem) -> Unit,
     onForwardMessage: (String) -> Unit,
+    onTogglePinSender: () -> Unit,
+    onToggleMuteSender: () -> Unit,
     onBlockSender: () -> Unit,
     onSetSenderOverride: (SmsCategory?) -> Unit,
     onDeleteThread: () -> Unit
@@ -124,6 +130,7 @@ fun ChatDetailScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showOverrideDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showBlockConfirm by remember { mutableStateOf(false) }
     var selectedMessageIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var detailsMessage by remember { mutableStateOf<SmsMessageItem?>(null) }
 
@@ -197,7 +204,7 @@ fun ChatDetailScreen(
                     },
                     onBlockSender = {
                         selectedMessageIds = emptySet()
-                        onBlockSender()
+                        showBlockConfirm = true
                     }
                 )
             } else {
@@ -228,12 +235,34 @@ fun ChatDetailScreen(
                                 size = 38.dp
                             )
                             Column(modifier = Modifier.weight(1f, fill = false)) {
-                                Text(
-                                    text = chatState.displayName.ifBlank { chatState.address },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = chatState.displayName.ifBlank { chatState.address },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (chatState.isPinned) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PushPin,
+                                            contentDescription = stringResource(R.string.badge_pinned),
+                                            tint = cs.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    if (chatState.isMuted) {
+                                        Icon(
+                                            imageVector = Icons.Filled.NotificationsOff,
+                                            contentDescription = "Muted",
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -279,6 +308,31 @@ fun ChatDetailScreen(
                                 expanded = menuExpanded,
                                 onDismissRequest = { menuExpanded = false }
                             ) {
+                                if (chatState.category == SmsCategory.PERSONAL || chatState.category == SmsCategory.TRANSACTIONS) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (chatState.isPinned) "Unpin sender" else "Pin sender") },
+                                        leadingIcon = { Icon(Icons.Filled.PushPin, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onTogglePinSender()
+                                        },
+                                        modifier = Modifier.testTag("chat_menu_pin")
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(if (chatState.isMuted) "Unmute notifications" else "Mute notifications") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (chatState.isMuted) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onToggleMuteSender()
+                                    },
+                                    modifier = Modifier.testTag("chat_menu_mute")
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.move_category)) },
                                     leadingIcon = { Icon(Icons.Filled.DriveFileMove, contentDescription = null) },
@@ -301,6 +355,26 @@ fun ChatDetailScreen(
                                         }
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Block sender",
+                                            color = cs.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Block,
+                                            contentDescription = null,
+                                            tint = cs.error
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showBlockConfirm = true
+                                    },
+                                    modifier = Modifier.testTag("chat_menu_block")
+                                )
                                 if (chatState.threadId > 0L) {
                                     DropdownMenuItem(
                                         text = {
@@ -335,6 +409,45 @@ fun ChatDetailScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) {
+            if (chatState.isMuted) {
+                Surface(
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("chat_muted_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsOff,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Notifications muted for this sender",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = onToggleMuteSender,
+                            modifier = Modifier.testTag("chat_banner_unmute")
+                        ) {
+                            Text("Unmute")
+                        }
+                    }
+                }
+            }
             if (chatState.isLoading) {
                 Box(
                     modifier = Modifier
@@ -517,6 +630,32 @@ fun ChatDetailScreen(
             message = msg,
             senderDisplayName = chatState.displayName.ifBlank { chatState.address },
             onDismiss = { detailsMessage = null }
+        )
+    }
+
+    if (showBlockConfirm) {
+        val targetName = chatState.displayName.ifBlank { chatState.address }
+        AlertDialog(
+            onDismissRequest = { showBlockConfirm = false },
+            title = { Text("Block $targetName?") },
+            text = {
+                Text("All messages from $targetName will be hidden from your inbox and moved to Blocked. Future messages will arrive silently with no notification.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBlockConfirm = false
+                        onBlockSender()
+                    }
+                ) {
+                    Text("Block", color = cs.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBlockConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 

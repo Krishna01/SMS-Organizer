@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import com.example.R
 import com.example.data.SmsRepository
 import com.example.data.UserPreferencesRepository
+import com.example.data.local.OtpRecordEntity
+import com.example.data.local.SmsManagerDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,6 +27,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
         when (action) {
             ACTION_COPY_OTP -> {
                 val otp = intent.getStringExtra(EXTRA_OTP_CODE).orEmpty()
+                val address = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
+                val displayName = intent.getStringExtra(EXTRA_DISPLAY_NAME).orEmpty()
+                val body = intent.getStringExtra(EXTRA_BODY).orEmpty()
+                val timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, System.currentTimeMillis())
                 val pendingResult = goAsync()
                 val appContext = context.applicationContext
                 CoroutineScope(Dispatchers.IO).launch {
@@ -42,9 +49,56 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
+                            if (messageId > 0L && body.isNotBlank()) {
+                                SmsManagerDatabase.getInstance(appContext).otpRecordDao().upsert(
+                                    OtpRecordEntity(
+                                        smsId = messageId,
+                                        threadId = threadId,
+                                        address = address,
+                                        displayName = displayName.ifBlank { address.ifBlank { "Unknown" } },
+                                        body = body,
+                                        otpCode = otp,
+                                        timestamp = timestamp
+                                    )
+                                )
+                            }
                         }
                         if (prefs.autoMarkReadOnOtpCopy) {
                             SmsRepository(appContext).markMessageAsReadSync(messageId, threadId)
+                        }
+                    } finally {
+                        if (notificationId >= 0) {
+                            NotificationManagerCompat.from(appContext).cancel(notificationId)
+                        }
+                        pendingResult.finish()
+                    }
+                }
+            }
+
+            ACTION_DIRECT_REPLY -> {
+                val replyText = RemoteInput.getResultsFromIntent(intent)
+                    ?.getCharSequence(SmsNotificationHelper.KEY_DIRECT_REPLY)
+                    ?.toString()
+                    ?.trim()
+                    .orEmpty()
+                val address = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
+                if (replyText.isBlank() || address.isBlank()) return
+                val pendingResult = goAsync()
+                val appContext = context.applicationContext
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val repo = SmsRepository(appContext)
+                        val sendResult = repo.sendSms(address = address, body = replyText)
+                        if (threadId > 0L) {
+                            repo.markMessageAsReadSync(-1L, threadId)
+                        }
+                        withContext(Dispatchers.Main) {
+                            val toastMsg = if (sendResult.success) {
+                                "Reply sent"
+                            } else {
+                                sendResult.errorMessage ?: "Could not send reply"
+                            }
+                            Toast.makeText(appContext, toastMsg, Toast.LENGTH_SHORT).show()
                         }
                     } finally {
                         if (notificationId >= 0) {
@@ -68,15 +122,72 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     }
                 }
             }
+
+            ACTION_REMINDER_SNOOZE -> {
+                val reminderId = intent.getLongExtra(EXTRA_REMINDER_ID, -1L)
+                if (reminderId <= 0L) return
+                val pendingResult = goAsync()
+                val appContext = context.applicationContext
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val snoozeDelayMs = java.util.concurrent.TimeUnit.HOURS.toMillis(3L)
+                        val snoozedUntil = System.currentTimeMillis() + snoozeDelayMs
+                        val dao = com.example.data.local.SmsManagerDatabase.getInstance(appContext).reminderDao()
+                        dao.setSnoozedUntil(reminderId, snoozedUntil)
+                        com.example.sms.worker.ReminderNotificationScheduler.scheduleCheckAfterDelay(
+                            context = appContext,
+                            uniqueKey = reminderId.toString(),
+                            delayMillis = snoozeDelayMs
+                        )
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(appContext, "Reminder snoozed for 3 hours", Toast.LENGTH_SHORT).show()
+                        }
+                    } finally {
+                        if (notificationId >= 0) {
+                            NotificationManagerCompat.from(appContext).cancel(notificationId)
+                        }
+                        pendingResult.finish()
+                    }
+                }
+            }
+
+            ACTION_REMINDER_COMPLETE -> {
+                val reminderId = intent.getLongExtra(EXTRA_REMINDER_ID, -1L)
+                if (reminderId <= 0L) return
+                val pendingResult = goAsync()
+                val appContext = context.applicationContext
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val dao = com.example.data.local.SmsManagerDatabase.getInstance(appContext).reminderDao()
+                        dao.setCompleted(reminderId, true)
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(appContext, "Reminder marked completed", Toast.LENGTH_SHORT).show()
+                        }
+                    } finally {
+                        if (notificationId >= 0) {
+                            NotificationManagerCompat.from(appContext).cancel(notificationId)
+                        }
+                        pendingResult.finish()
+                    }
+                }
+            }
         }
     }
 
     companion object {
         const val ACTION_MARK_READ = "com.example.action.NOTIFICATION_MARK_READ"
         const val ACTION_COPY_OTP = "com.example.action.NOTIFICATION_COPY_OTP"
+        const val ACTION_DIRECT_REPLY = "com.example.action.NOTIFICATION_DIRECT_REPLY"
+        const val ACTION_REMINDER_SNOOZE = "com.example.action.REMINDER_SNOOZE"
+        const val ACTION_REMINDER_COMPLETE = "com.example.action.REMINDER_COMPLETE"
         const val EXTRA_MESSAGE_ID = "extra_message_id"
         const val EXTRA_THREAD_ID = "extra_thread_id"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
         const val EXTRA_OTP_CODE = "extra_otp_code"
+        const val EXTRA_ADDRESS = "extra_address"
+        const val EXTRA_DISPLAY_NAME = "extra_display_name"
+        const val EXTRA_BODY = "extra_body"
+        const val EXTRA_TIMESTAMP = "extra_timestamp"
+        const val EXTRA_REMINDER_ID = "extra_reminder_id"
     }
 }

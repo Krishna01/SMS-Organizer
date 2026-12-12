@@ -45,6 +45,27 @@ data class SendSmsResult(
     val errorMessage: String? = null
 )
 
+data class IncomingSmsScanRecord(
+    val smsId: Long,
+    val threadId: Long,
+    val address: String,
+    val normalizedAddress: String,
+    val displayName: String,
+    val body: String,
+    val timestamp: Long
+)
+
+data class RawSmsBackupRecord(
+    val address: String,
+    val body: String,
+    val date: Long,
+    val dateSent: Long,
+    val read: Int,
+    val seen: Int,
+    val type: Int,
+    val status: Int
+)
+
 class SmsRepository(private val context: Context) {
 
     private val contactNameCache = ConcurrentHashMap<String, Pair<String, Boolean>>()
@@ -841,7 +862,184 @@ class SmsRepository(private val context: Context) {
         }.onFailure { e ->
             Log.e(TAG, "Failed loading OTP messages", e)
         }
-        otpItems
+        return@withContext otpItems
+    }
+
+    suspend fun loadRecentIncomingSmsForReminders(
+        limit: Int = 400
+    ): List<IncomingSmsScanRecord> = withContext(Dispatchers.IO) {
+        if (!DefaultSmsRoleHelper.hasReadSmsPermission(context)) return@withContext emptyList()
+        val records = mutableListOf<IncomingSmsScanRecord>()
+        runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                arrayOf(
+                    Telephony.Sms._ID,
+                    Telephony.Sms.THREAD_ID,
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                    Telephony.Sms.DATE
+                ),
+                null,
+                null,
+                "${Telephony.Sms.DATE} DESC"
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(Telephony.Sms._ID)
+                val threadIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.THREAD_ID)
+                val addrIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                val bodyIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                val dateIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
+
+                while (cursor.moveToNext() && records.size < limit) {
+                    val address = cursor.getString(addrIdx)?.trim().orEmpty()
+                    if (address.isEmpty()) continue
+                    val body = cursor.getString(bodyIdx).orEmpty()
+                    if (body.length < 12) continue
+                    val (displayName, _) = resolveContactInfo(address)
+                    records += IncomingSmsScanRecord(
+                        smsId = cursor.getLong(idIdx),
+                        threadId = cursor.getLong(threadIdx),
+                        address = address,
+                        normalizedAddress = SmsClassifierEngine.normalizeAddress(address),
+                        displayName = displayName,
+                        body = body,
+                        timestamp = cursor.getLong(dateIdx)
+                    )
+                }
+            }
+        }.onFailure { e ->
+            Log.e(TAG, "Failed scanning incoming SMS for reminders", e)
+        }
+        return@withContext records
+    }
+
+    suspend fun exportAllSmsForBackup(
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
+    ): List<RawSmsBackupRecord> = withContext(Dispatchers.IO) {
+        if (!DefaultSmsRoleHelper.hasReadSmsPermission(context)) return@withContext emptyList()
+        val exported = mutableListOf<RawSmsBackupRecord>()
+        runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                    Telephony.Sms.DATE,
+                    Telephony.Sms.DATE_SENT,
+                    Telephony.Sms.READ,
+                    Telephony.Sms.SEEN,
+                    Telephony.Sms.TYPE,
+                    Telephony.Sms.STATUS
+                ),
+                null,
+                null,
+                "${Telephony.Sms.DATE} ASC"
+            )?.use { cursor ->
+                val total = cursor.count.coerceAtLeast(1)
+                val addrIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                val bodyIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                val dateIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
+                val dateSentIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE_SENT)
+                val readIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.READ)
+                val seenIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.SEEN)
+                val typeIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.TYPE)
+                val statusIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.STATUS)
+
+                var count = 0
+                while (cursor.moveToNext()) {
+                    val addr = cursor.getString(addrIdx)?.trim().orEmpty()
+                    if (addr.isEmpty()) continue
+                    exported += RawSmsBackupRecord(
+                        address = addr,
+                        body = cursor.getString(bodyIdx).orEmpty(),
+                        date = cursor.getLong(dateIdx),
+                        dateSent = cursor.getLong(dateSentIdx),
+                        read = cursor.getInt(readIdx),
+                        seen = cursor.getInt(seenIdx),
+                        type = cursor.getInt(typeIdx),
+                        status = cursor.getInt(statusIdx)
+                    )
+                    count++
+                    if (count % 50 == 0 || count == total) {
+                        onProgress(count, total)
+                    }
+                }
+            }
+        }.onFailure { e ->
+            Log.e(TAG, "Failed exporting SMS messages for backup", e)
+        }
+        exported
+    }
+
+    suspend fun restoreSmsFromBackup(
+        records: List<RawSmsBackupRecord>,
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        if (records.isEmpty() || !DefaultSmsRoleHelper.isDefaultSmsApp(context)) {
+            return@withContext 0 to 0
+        }
+
+        // Build fingerprint set of existing messages to prevent duplicate insertions on re-restore
+        val existingFingerprints = HashSet<String>()
+        runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.BODY),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val addrIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                val dateIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
+                val typeIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.TYPE)
+                val bodyIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                while (cursor.moveToNext()) {
+                    val key = smsFingerprint(
+                        address = cursor.getString(addrIdx).orEmpty(),
+                        date = cursor.getLong(dateIdx),
+                        type = cursor.getInt(typeIdx),
+                        body = cursor.getString(bodyIdx).orEmpty()
+                    )
+                    existingFingerprints.add(key)
+                }
+            }
+        }
+
+        var inserted = 0
+        var skipped = 0
+        val total = records.size
+        records.forEachIndexed { idx, rec ->
+            val key = smsFingerprint(rec.address, rec.date, rec.type, rec.body)
+            if (existingFingerprints.contains(key)) {
+                skipped++
+            } else {
+                val values = ContentValues().apply {
+                    put(Telephony.Sms.ADDRESS, rec.address)
+                    put(Telephony.Sms.BODY, rec.body)
+                    put(Telephony.Sms.DATE, rec.date)
+                    put(Telephony.Sms.DATE_SENT, if (rec.dateSent > 0L) rec.dateSent else rec.date)
+                    put(Telephony.Sms.READ, rec.read)
+                    put(Telephony.Sms.SEEN, rec.seen)
+                    put(Telephony.Sms.TYPE, rec.type)
+                    put(Telephony.Sms.STATUS, rec.status)
+                }
+                val uri = runCatching {
+                    context.contentResolver.insert(Telephony.Sms.CONTENT_URI, values)
+                }.getOrNull()
+                if (uri != null) {
+                    inserted++
+                    existingFingerprints.add(key)
+                }
+            }
+            if ((idx + 1) % 25 == 0 || idx + 1 == total) {
+                onProgress(idx + 1, total)
+            }
+        }
+        inserted to skipped
+    }
+
+    private fun smsFingerprint(address: String, date: Long, type: Int, body: String): String {
+        return "${SmsClassifierEngine.normalizeAddress(address)}|$date|$type|${body.hashCode()}"
     }
 
     suspend fun countExpiredOtps(

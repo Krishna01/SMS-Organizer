@@ -16,6 +16,7 @@ class SmsManagerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         SmsNotificationHelper.createNotificationChannels(this)
+        com.example.sms.worker.ReminderNotificationScheduler.ensurePeriodicSchedule(this)
         appScope.launch {
             val prefs = UserPreferencesRepository(this@SmsManagerApplication).getCurrentPreferences()
             OtpCleanupScheduler.syncSchedule(this@SmsManagerApplication, prefs.autoDeleteOtpsEnabled)

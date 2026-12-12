@@ -13,11 +13,17 @@ import android.os.PersistableBundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import com.example.MainActivity
 import com.example.R
 import com.example.data.DefaultSmsRoleHelper
+import com.example.data.local.ReminderEntity
+import com.example.domain.ReminderType
 import com.example.model.ClassificationResult
 import com.example.model.SmsCategory
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 object SmsNotificationHelper {
 
@@ -25,9 +31,14 @@ object SmsNotificationHelper {
     const val CHANNEL_OTP = "sms_channel_otp"
     const val CHANNEL_TRANSACTIONS = "sms_channel_transactions"
     const val CHANNEL_PROMOTIONS = "sms_channel_promotions"
+    const val CHANNEL_REMINDERS = "sms_channel_reminders"
+
+    const val GROUP_SMS_MESSAGES = "com.example.sms.GROUP_INCOMING"
+    const val KEY_DIRECT_REPLY = "key_sms_direct_reply"
 
     const val EXTRA_OPEN_THREAD_ID = "extra_open_thread_id"
     const val EXTRA_OPEN_ADDRESS = "extra_open_address"
+    const val EXTRA_OPEN_REMINDERS_TAB = "extra_open_reminders_tab"
 
     fun createNotificationChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -63,6 +74,14 @@ object SmsNotificationHelper {
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = context.getString(R.string.channel_promotions_desc)
+            },
+            NotificationChannel(
+                CHANNEL_REMINDERS,
+                context.getString(R.string.channel_reminders_name),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = context.getString(R.string.channel_reminders_desc)
+                enableVibration(true)
             }
         )
         manager.createNotificationChannels(channels)
@@ -120,6 +139,8 @@ object SmsNotificationHelper {
             .setContentText(body)
             .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
+            .setGroup(GROUP_SMS_MESSAGES)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(
                 when (classification.category) {
@@ -147,7 +168,7 @@ object SmsNotificationHelper {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
 
-        // Inline Copy OTP action when an OTP code is extracted
+        // Inline Copy OTP action when an OTP code is extracted (replicates into Manage OTPs)
         val otpCode = classification.extractedOtp
         if (!otpCode.isNullOrBlank()) {
             val copyOtpIntent = Intent(context, NotificationActionReceiver::class.java).apply {
@@ -155,6 +176,10 @@ object SmsNotificationHelper {
                 putExtra(NotificationActionReceiver.EXTRA_OTP_CODE, otpCode)
                 putExtra(NotificationActionReceiver.EXTRA_MESSAGE_ID, messageId)
                 putExtra(NotificationActionReceiver.EXTRA_THREAD_ID, threadId)
+                putExtra(NotificationActionReceiver.EXTRA_ADDRESS, address)
+                putExtra(NotificationActionReceiver.EXTRA_DISPLAY_NAME, displayName)
+                putExtra(NotificationActionReceiver.EXTRA_BODY, body)
+                putExtra(NotificationActionReceiver.EXTRA_TIMESTAMP, System.currentTimeMillis())
                 putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             }
             val copyOtpPendingIntent = PendingIntent.getBroadcast(
@@ -168,6 +193,39 @@ object SmsNotificationHelper {
                 context.getString(R.string.notif_action_copy_otp, otpCode),
                 copyOtpPendingIntent
             )
+        }
+
+        // Inline Quick Reply on Personal SMS when Default SMS App with SEND_SMS permission
+        if (classification.category == SmsCategory.PERSONAL &&
+            address.isNotBlank() &&
+            DefaultSmsRoleHelper.hasSendSmsPermission(context)
+        ) {
+            val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY)
+                .setLabel("Reply to $displayName")
+                .build()
+            val replyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_DIRECT_REPLY
+                putExtra(NotificationActionReceiver.EXTRA_ADDRESS, address)
+                putExtra(NotificationActionReceiver.EXTRA_THREAD_ID, threadId)
+                putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val replyFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val replyPendingIntent = PendingIntent.getBroadcast(
+                context,
+                notificationId + 50_000,
+                replyIntent,
+                replyFlags
+            )
+            val replyAction = NotificationCompat.Action.Builder(
+                android.R.drawable.ic_menu_send,
+                "Reply",
+                replyPendingIntent
+            )
+                .addRemoteInput(remoteInput)
+                .setAllowGeneratedReplies(true)
+                .build()
+            builder.addAction(replyAction)
         }
 
         // Inline Mark as Read action
@@ -187,6 +245,124 @@ object SmsNotificationHelper {
         NotificationManagerCompat.from(context).cancel(id)
     }
 
+    fun showReminderNotification(
+        context: Context,
+        reminder: ReminderEntity,
+        isOverdue: Boolean
+    ) {
+        if (!DefaultSmsRoleHelper.hasNotificationPermission(context)) return
+        createNotificationChannels(context)
+
+        val notifId = computeReminderNotificationId(reminder.id)
+        val reminderType = ReminderType.fromCode(reminder.type)
+        val dueFormatted = SimpleDateFormat("dd MMM, h:mm a", Locale.getDefault())
+            .format(Date(reminder.dueTimestamp))
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_REMINDERS_TAB, true)
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val snoozeIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_REMINDER_SNOOZE
+            putExtra(NotificationActionReceiver.EXTRA_REMINDER_ID, reminder.id)
+            putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+        }
+        val snoozePendingIntent = PendingIntent.getBroadcast(
+            context,
+            notifId + 30_000,
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val completeIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_REMINDER_COMPLETE
+            putExtra(NotificationActionReceiver.EXTRA_REMINDER_ID, reminder.id)
+            putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+        }
+        val completePendingIntent = PendingIntent.getBroadcast(
+            context,
+            notifId + 40_000,
+            completeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val titlePrefix = if (isOverdue) "Overdue: " else "Upcoming: "
+        val detailLine = buildString {
+            if (!reminder.amountDisplay.isNullOrBlank()) {
+                append(reminder.amountDisplay)
+                if (!reminder.minDueDisplay.isNullOrBlank()) {
+                    append(" (Min ")
+                    append(reminder.minDueDisplay)
+                    append(")")
+                }
+                append(" · ")
+            }
+            if (!reminder.fromLocation.isNullOrBlank() && !reminder.toLocation.isNullOrBlank()) {
+                append(reminder.fromLocation)
+                append(" → ")
+                append(reminder.toLocation)
+                append(" · ")
+            }
+            if (!reminder.pnr.isNullOrBlank()) {
+                append("PNR ")
+                append(reminder.pnr)
+                append(" · ")
+            }
+            append(dueFormatted)
+            if (!reminder.journeyTimeDisplay.isNullOrBlank()) {
+                append(" (")
+                append(reminder.journeyTimeDisplay)
+                append(")")
+            }
+            if (reminder.displayName.isNotBlank()) {
+                append(" · ")
+                append(reminder.displayName)
+            }
+        }
+
+        val completeLabel = if (reminderType.isBill) {
+            context.getString(R.string.reminder_mark_paid)
+        } else {
+            context.getString(R.string.reminder_mark_done)
+        }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(titlePrefix + reminder.title)
+            .setContentText(detailLine)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detailLine))
+            .setContentIntent(openPendingIntent)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .addAction(
+                android.R.drawable.ic_menu_recent_history,
+                context.getString(R.string.reminder_snooze_3h),
+                snoozePendingIntent
+            )
+            .addAction(
+                android.R.drawable.ic_menu_save,
+                completeLabel,
+                completePendingIntent
+            )
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        }
+    }
+
+    fun cancelReminderNotification(context: Context, reminderId: Long) {
+        NotificationManagerCompat.from(context).cancel(computeReminderNotificationId(reminderId))
+    }
+
     fun copyOtpToClipboard(context: Context, otp: String, markSensitive: Boolean = true) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         val clip = ClipData.newPlainText("OTP Code", otp).apply {
@@ -197,6 +373,10 @@ object SmsNotificationHelper {
             }
         }
         clipboard.setPrimaryClip(clip)
+    }
+
+    private fun computeReminderNotificationId(reminderId: Long): Int {
+        return 500_000 + ((reminderId % 100_000L).toInt().coerceAtLeast(1))
     }
 
     private fun computeNotificationId(threadId: Long, address: String): Int {

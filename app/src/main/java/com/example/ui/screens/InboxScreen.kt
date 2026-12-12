@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,13 +37,14 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.EventNote
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
@@ -50,6 +53,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +68,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -81,9 +86,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import com.example.R
+import com.example.data.local.ReminderEntity
 import com.example.model.ConversationThread
 import com.example.model.InboxTab
+import com.example.model.SearchCategoryFilter
 import com.example.model.SmsCategory
 import com.example.ui.components.CategoryEmptyState
 import com.example.ui.components.ConversationStatusBadgesRow
@@ -102,9 +112,11 @@ import com.example.ui.viewmodel.SmsUiState
 @Composable
 fun InboxScreen(
     uiState: SmsUiState,
+    pagedThreads: LazyPagingItems<ConversationThread>,
     snackbarHostState: SnackbarHostState,
     onSelectTab: (InboxTab) -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onSearchCategoryFilterChange: (SearchCategoryFilter) -> Unit,
     onOpenThread: (ConversationThread) -> Unit,
     onCopyOtp: (String, ConversationThread) -> Unit,
     onPinToggleSenders: (List<ConversationThread>) -> Unit,
@@ -119,12 +131,18 @@ fun InboxScreen(
     onOpenArchived: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenDeleted: () -> Unit,
+    onScanReminders: () -> Unit,
+    onMarkReminderCompleted: (ReminderEntity, Boolean) -> Unit,
+    onSnoozeReminder: (ReminderEntity, Long) -> Unit,
+    onDeleteReminder: (ReminderEntity) -> Unit,
+    onOpenReminderSourceThread: (Long, String) -> Unit,
     onRequestPermissions: () -> Unit,
     onRequestDefaultSms: () -> Unit,
     onDismissDefaultBanner: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     var selectedThreadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var pendingBlockThreads by remember { mutableStateOf<List<ConversationThread>>(emptyList()) }
     val isSelectionMode = selectedThreadIds.isNotEmpty()
 
     BackHandler(enabled = isSelectionMode) {
@@ -228,14 +246,18 @@ fun InboxScreen(
                         .widthIn(max = 760.dp)
                 ) {
                     if (isSelectionMode) {
+                        val pinnableSelection = selectedThreads.filter {
+                            it.category == SmsCategory.PERSONAL || it.category == SmsCategory.TRANSACTIONS
+                        }
                         SenderSelectionTopBar(
                             selectedCount = selectedThreads.size,
-                            allPinned = selectedThreads.isNotEmpty() && selectedThreads.all { it.isPinned },
+                            allPinned = pinnableSelection.isNotEmpty() && pinnableSelection.all { it.isPinned },
                             allMuted = selectedThreads.isNotEmpty() && selectedThreads.all { it.isMuted },
                             anyUnread = selectedThreads.any { it.unreadCount > 0 },
+                            showPinAction = pinnableSelection.isNotEmpty(),
                             onClearSelection = { selectedThreadIds = emptySet() },
                             onPinToggle = {
-                                onPinToggleSenders(selectedThreads)
+                                onPinToggleSenders(pinnableSelection)
                                 selectedThreadIds = emptySet()
                             },
                             onArchive = {
@@ -251,7 +273,7 @@ fun InboxScreen(
                                 selectedThreadIds = emptySet()
                             },
                             onBlock = {
-                                onBlockSenders(selectedThreads)
+                                pendingBlockThreads = selectedThreads
                                 selectedThreadIds = emptySet()
                             },
                             onReadToggle = {
@@ -266,7 +288,9 @@ fun InboxScreen(
                     } else {
                         InboxTopHeader(
                             searchQuery = uiState.searchQuery,
+                            searchCategoryFilter = uiState.searchCategoryFilter,
                             onSearchQueryChange = onSearchQueryChange,
+                            onSearchCategoryFilterChange = onSearchCategoryFilterChange,
                             onOpenSettings = onOpenSettings,
                             onOpenStarred = onOpenStarred,
                             onOpenArchived = onOpenArchived,
@@ -282,8 +306,17 @@ fun InboxScreen(
                             onGrantPermissions = onRequestPermissions,
                             onSetDefaultSms = onRequestDefaultSms
                         )
-                    } else if (uiState.selectedTab == InboxTab.REMINDERS && uiState.searchQuery.isBlank()) {
-                        RemindersTabPlaceholder(modifier = Modifier.fillMaxSize())
+                    } else if (uiState.selectedTab == InboxTab.REMINDERS && !uiState.isSearchActive) {
+                        RemindersTabContent(
+                            reminders = uiState.reminders,
+                            isScanning = uiState.isScanningReminders,
+                            onScanSms = onScanReminders,
+                            onMarkCompleted = onMarkReminderCompleted,
+                            onSnooze = onSnoozeReminder,
+                            onDelete = onDeleteReminder,
+                            onOpenSourceThread = onOpenReminderSourceThread,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -304,18 +337,28 @@ fun InboxScreen(
                                 }
                             }
 
-                            if (uiState.searchQuery.isNotBlank()) {
+                            if (uiState.isSearchActive) {
                                 item(key = "search_summary") {
+                                    val scopeText = if (uiState.searchCategoryFilter == SearchCategoryFilter.ALL) {
+                                        "across all categories"
+                                    } else {
+                                        "in ${uiState.searchCategoryFilter.label}"
+                                    }
                                     Text(
-                                        text = "${visibleThreads.size} matching conversations across all tabs",
+                                        text = "${visibleThreads.size} matching conversation${if (visibleThreads.size == 1) "" else "s"} $scopeText",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            .testTag("search_results_summary")
                                     )
                                 }
                             }
 
-                            if (uiState.isLoading) {
+                            val isInitialLoading = uiState.isLoading ||
+                                (pagedThreads.loadState.refresh is LoadState.Loading && pagedThreads.itemCount == 0 && visibleThreads.isNotEmpty())
+
+                            if (isInitialLoading) {
                                 item(key = "loading") {
                                     Box(
                                         modifier = Modifier
@@ -328,7 +371,7 @@ fun InboxScreen(
                                 }
                             } else if (visibleThreads.isEmpty()) {
                                 item(key = "empty") {
-                                    val emptyCategory = when (uiState.selectedTab) {
+                                    val emptyCategory = uiState.searchCategoryFilter.category ?: when (uiState.selectedTab) {
                                         InboxTab.PERSONAL -> SmsCategory.PERSONAL
                                         InboxTab.TRANSACTIONS -> SmsCategory.TRANSACTIONS
                                         InboxTab.PROMOTIONS -> SmsCategory.PROMOTIONS
@@ -341,14 +384,15 @@ fun InboxScreen(
                                 }
                             } else {
                                 items(
-                                    items = visibleThreads,
-                                    key = { it.threadId }
-                                ) { thread ->
+                                    count = pagedThreads.itemCount,
+                                    key = pagedThreads.itemKey { it.threadId }
+                                ) { index ->
+                                    val thread = pagedThreads[index] ?: return@items
                                     val isSelected = thread.threadId in selectedThreadIds
                                     ConversationCard(
                                         thread = thread,
                                         isSelected = isSelected,
-                                        showCategoryBadge = uiState.searchQuery.isNotBlank(),
+                                        showCategoryBadge = uiState.isSearchActive,
                                         onClick = {
                                             if (isSelectionMode) {
                                                 selectedThreadIds = if (isSelected) {
@@ -371,12 +415,57 @@ fun InboxScreen(
                                         onCopyOtp = { otp -> onCopyOtp(otp, thread) }
                                     )
                                 }
+
+                                if (pagedThreads.loadState.append is LoadState.Loading) {
+                                    item(key = "paging_append_loader") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 14.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (pendingBlockThreads.isNotEmpty()) {
+        val count = pendingBlockThreads.size
+        val titleText = if (count == 1) {
+            "Block ${pendingBlockThreads.first().displayName}?"
+        } else {
+            "Block $count senders?"
+        }
+        AlertDialog(
+            onDismissRequest = { pendingBlockThreads = emptyList() },
+            title = { Text(titleText) },
+            text = {
+                Text("Messages from blocked senders are hidden from your inbox and moved to Blocked. Future messages will arrive silently with no notification.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val toBlock = pendingBlockThreads
+                        pendingBlockThreads = emptyList()
+                        onBlockSenders(toBlock)
+                    }
+                ) {
+                    Text("Block", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBlockThreads = emptyList() }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -399,63 +488,11 @@ private fun InboxTabBadgeIcon(tab: InboxTab, badgeCount: Int) {
 }
 
 @Composable
-private fun RemindersTabPlaceholder(modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val semantics = LocalSmsSemanticColors.current
-
-    Column(
-        modifier = modifier.padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = cs.surface),
-            border = BorderStroke(1.dp, semantics.cardBorder),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = cs.primaryContainer,
-                    modifier = Modifier.size(64.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.EventNote,
-                            contentDescription = null,
-                            tint = cs.onPrimaryContainer,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = "Smart Reminders",
-                    style = MaterialTheme.typography.titleLarge,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Upcoming, overdue, and completed travel tickets, utility bills, and credit card due dates will appear here.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun InboxTopHeader(
     searchQuery: String,
+    searchCategoryFilter: SearchCategoryFilter,
     onSearchQueryChange: (String) -> Unit,
+    onSearchCategoryFilterChange: (SearchCategoryFilter) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenStarred: () -> Unit,
     onOpenArchived: () -> Unit,
@@ -466,6 +503,9 @@ private fun InboxTopHeader(
     val cs = MaterialTheme.colorScheme
     val semantics = LocalSmsSemanticColors.current
     var overflowExpanded by remember { mutableStateOf(false) }
+    var filterBarForcedVisible by remember { mutableStateOf(false) }
+    val showFilterChips = showSearch &&
+        (searchQuery.isNotBlank() || searchCategoryFilter != SearchCategoryFilter.ALL || filterBarForcedVisible)
 
     Column(
         modifier = Modifier
@@ -579,50 +619,108 @@ private fun InboxTopHeader(
         }
 
         AnimatedVisibility(visible = showSearch) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.search_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = null,
-                        tint = cs.onSurfaceVariant
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onSearchQueryChange("") },
-                            modifier = Modifier.testTag("clear_search_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.search_clear)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.search_placeholder),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    if (filterBarForcedVisible && searchCategoryFilter != SearchCategoryFilter.ALL && searchQuery.isBlank()) {
+                                        onSearchCategoryFilterChange(SearchCategoryFilter.ALL)
+                                        filterBarForcedVisible = false
+                                    } else {
+                                        filterBarForcedVisible = !filterBarForcedVisible
+                                    }
+                                },
+                                modifier = Modifier.testTag("toggle_search_filters_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FilterList,
+                                    contentDescription = "Filter by category",
+                                    tint = if (showFilterChips || searchCategoryFilter != SearchCategoryFilter.ALL) {
+                                        cs.primary
+                                    } else {
+                                        cs.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            if (searchQuery.isNotEmpty() || searchCategoryFilter != SearchCategoryFilter.ALL) {
+                                IconButton(
+                                    onClick = {
+                                        onSearchQueryChange("")
+                                        onSearchCategoryFilterChange(SearchCategoryFilter.ALL)
+                                        filterBarForcedVisible = false
+                                    },
+                                    modifier = Modifier.testTag("clear_search_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = stringResource(R.string.search_clear)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = cs.surface,
+                        unfocusedContainerColor = cs.surfaceContainerLow,
+                        unfocusedBorderColor = semantics.cardBorder,
+                        focusedBorderColor = cs.primary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .testTag("search_input")
+                )
+
+                AnimatedVisibility(visible = showFilterChips) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .testTag("search_category_filters_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(SearchCategoryFilter.entries) { filter ->
+                            val isSelected = searchCategoryFilter == filter
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSearchCategoryFilterChange(filter) },
+                                label = { Text(filter.label) },
+                                leadingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                modifier = Modifier.testTag("search_filter_${filter.name.lowercase()}")
                             )
                         }
                     }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = cs.surface,
-                    unfocusedContainerColor = cs.surfaceContainerLow,
-                    unfocusedBorderColor = semantics.cardBorder,
-                    focusedBorderColor = cs.primary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp)
-                    .testTag("search_input")
-            )
+                }
+            }
         }
     }
 }
@@ -651,10 +749,15 @@ private fun ConversationCard(
             }
         ),
         border = BorderStroke(
-            width = if (isSelected) 2.dp else if (isUnread) 1.2.dp else 1.dp,
+            width = when {
+                isSelected -> 2.dp
+                isUnread || thread.isPinned -> 1.2.dp
+                else -> 1.dp
+            },
             color = when {
                 isSelected -> cs.primary
                 isUnread -> cs.primary.copy(alpha = 0.35f)
+                thread.isPinned -> cs.primary.copy(alpha = 0.25f)
                 else -> semantics.cardBorder
             }
         ),
@@ -764,13 +867,14 @@ private fun ConversationCard(
                             Spacer(modifier = Modifier.width(10.dp))
                             Box(
                                 modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(cs.primary),
+                                    .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(cs.primary)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = if (thread.unreadCount > 9) "9+" else thread.unreadCount.toString(),
+                                    text = if (thread.unreadCount > 99) "99+" else thread.unreadCount.toString(),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = cs.onPrimary

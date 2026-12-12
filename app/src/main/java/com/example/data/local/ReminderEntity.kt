@@ -16,8 +16,12 @@ data class ReminderEntity(
     val amountDisplay: String? = null,
     val minDueDisplay: String? = null,
     val pnr: String? = null,
+    val fromLocation: String? = null,
+    val toLocation: String? = null,
+    val journeyTimeDisplay: String? = null,
     val dueTimestamp: Long,
     val isCompleted: Boolean = false,
     val snoozedUntil: Long = 0L,
+    val lastNotifiedAt: Long = 0L,
     val createdAt: Long = System.currentTimeMillis()
 )

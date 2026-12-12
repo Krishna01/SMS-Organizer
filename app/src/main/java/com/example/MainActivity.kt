@@ -9,11 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,12 +16,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import androidx.paging.compose.collectAsLazyPagingItems
 import com.example.data.DefaultSmsRoleHelper
 import com.example.sms.notification.SmsNotificationHelper
 import com.example.ui.navigation.ArchivedRoute
@@ -40,9 +35,9 @@ import com.example.ui.navigation.ManageOtpsRoute
 import com.example.ui.navigation.SettingsRoute
 import com.example.ui.navigation.StarredRoute
 import com.example.ui.screens.ArchivedScreen
+import com.example.ui.screens.BackupRestoreScreen
 import com.example.ui.screens.BlockedScreen
 import com.example.ui.screens.ChatDetailScreen
-import com.example.ui.screens.CollectionPlaceholderScreen
 import com.example.ui.screens.ComposeNewScreen
 import com.example.ui.screens.DeletedMessagesScreen
 import com.example.ui.screens.InboxScreen
@@ -56,6 +51,7 @@ import kotlinx.coroutines.flow.collectLatest
 sealed interface DeepLinkTarget {
     data class OpenChat(val threadId: Long, val address: String, val draft: String = "") : DeepLinkTarget
     data class OpenCompose(val prefillAddress: String = "", val prefillBody: String = "") : DeepLinkTarget
+    data object OpenRemindersTab : DeepLinkTarget
 }
 
 class MainActivity : ComponentActivity() {
@@ -96,6 +92,11 @@ class MainActivity : ComponentActivity() {
 
     private fun parseIncomingIntent(intent: Intent?) {
         if (intent == null) return
+
+        if (intent.getBooleanExtra(SmsNotificationHelper.EXTRA_OPEN_REMINDERS_TAB, false)) {
+            pendingDeepLink.value = DeepLinkTarget.OpenRemindersTab
+            return
+        }
 
         val notifThreadId = intent.getLongExtra(SmsNotificationHelper.EXTRA_OPEN_THREAD_ID, -1L)
         val notifAddress = intent.getStringExtra(SmsNotificationHelper.EXTRA_OPEN_ADDRESS).orEmpty()
@@ -169,8 +170,10 @@ private fun SmsManagerAppContent(
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val pagedThreads = viewModel.pagedVisibleThreads.collectAsLazyPagingItems()
     val activeChat by viewModel.activeChat.collectAsStateWithLifecycle()
     val collections by viewModel.collections.collectAsStateWithLifecycle()
+    val backupState by viewModel.backupState.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -216,6 +219,11 @@ private fun SmsManagerAppContent(
                 }
                 onConsumeDeepLink()
             }
+            is DeepLinkTarget.OpenRemindersTab -> {
+                viewModel.selectTab(com.example.model.InboxTab.REMINDERS)
+                navController.popBackStack(InboxRoute, inclusive = false)
+                onConsumeDeepLink()
+            }
             null -> Unit
         }
     }
@@ -227,9 +235,11 @@ private fun SmsManagerAppContent(
         composable<InboxRoute> {
             InboxScreen(
                 uiState = uiState,
+                pagedThreads = pagedThreads,
                 snackbarHostState = snackbarHostState,
                 onSelectTab = viewModel::selectTab,
                 onSearchQueryChange = viewModel::updateSearchQuery,
+                onSearchCategoryFilterChange = viewModel::updateSearchCategoryFilter,
                 onOpenThread = { thread ->
                     navController.navigate(
                         ChatRoute(
@@ -260,6 +270,15 @@ private fun SmsManagerAppContent(
                 onOpenArchived = { navController.navigate(ArchivedRoute) },
                 onOpenBackup = { navController.navigate(BackupRoute) },
                 onOpenDeleted = { navController.navigate(DeletedRoute) },
+                onScanReminders = { viewModel.scanExistingSmsForReminders(showFeedback = true) },
+                onMarkReminderCompleted = viewModel::markReminderCompleted,
+                onSnoozeReminder = viewModel::snoozeReminder,
+                onDeleteReminder = viewModel::deleteReminder,
+                onOpenReminderSourceThread = { threadId, address ->
+                    if (threadId > 0L || address.isNotBlank()) {
+                        navController.navigate(ChatRoute(threadId = threadId, address = address))
+                    }
+                },
                 onRequestPermissions = {
                     permissionLauncher.launch(DefaultSmsRoleHelper.requiredRuntimePermissions())
                 },
@@ -325,10 +344,23 @@ private fun SmsManagerAppContent(
                 onForwardMessage = { body ->
                     navController.navigate(ComposeRoute(prefillBody = body))
                 },
+                onTogglePinSender = {
+                    val targetAddr = activeChat.address.ifBlank { route.address }
+                    viewModel.togglePinSenderByAddress(targetAddr, activeChat.displayName)
+                },
+                onToggleMuteSender = {
+                    val targetAddr = activeChat.address.ifBlank { route.address }
+                    viewModel.toggleMuteSenderByAddress(
+                        address = targetAddr,
+                        displayName = activeChat.displayName,
+                        threadId = activeChat.threadId
+                    )
+                },
                 onBlockSender = {
                     viewModel.blockSenderByAddress(
                         address = activeChat.address.ifBlank { route.address },
-                        displayName = activeChat.displayName
+                        displayName = activeChat.displayName,
+                        threadId = activeChat.threadId
                     ) {
                         viewModel.closeChat()
                         navController.popBackStack()
@@ -373,10 +405,12 @@ private fun SmsManagerAppContent(
             SettingsScreen(
                 uiState = uiState,
                 blockedCount = collections.blockedSenders.size,
+                mutedSenders = collections.mutedSenders,
                 snackbarHostState = snackbarHostState,
                 onNavigateBack = { navController.popBackStack() },
                 onOpenManageOtps = { navController.navigate(ManageOtpsRoute) },
                 onOpenBlocked = { navController.navigate(BlockedRoute) },
+                onUnmuteSender = viewModel::unmuteSender,
                 onRequestDefaultSms = {
                     val intent = DefaultSmsRoleHelper.createRequestDefaultSmsIntent(context)
                     defaultSmsRoleLauncher.launch(intent)
@@ -461,11 +495,23 @@ private fun SmsManagerAppContent(
         }
 
         composable<BackupRoute> {
-            CollectionPlaceholderScreen(
-                title = stringResource(R.string.menu_backup),
-                subtitle = "On-device Storage Access Framework export and restore will be configured here.",
-                icon = Icons.Filled.Backup,
-                onNavigateBack = { navController.popBackStack() }
+            BackupRestoreScreen(
+                uiState = uiState,
+                backupState = backupState,
+                snackbarHostState = snackbarHostState,
+                onNavigateBack = { navController.popBackStack() },
+                onExportToUri = viewModel::exportBackupToUri,
+                onInspectBackupUri = viewModel::inspectBackupFileForRestore,
+                onConfirmRestore = viewModel::confirmRestoreFromPreview,
+                onDismissRestorePreview = viewModel::dismissRestorePreview,
+                onClearBackupBanner = viewModel::clearBackupStatusBanner,
+                onRequestDefaultSms = {
+                    val intent = DefaultSmsRoleHelper.createRequestDefaultSmsIntent(context)
+                    defaultSmsRoleLauncher.launch(intent)
+                },
+                onRequestPermissions = {
+                    permissionLauncher.launch(DefaultSmsRoleHelper.requiredRuntimePermissions())
+                }
             )
         }
 
