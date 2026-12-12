@@ -1,0 +1,92 @@
+package com.example.sms.receiver
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.provider.Telephony
+import android.util.Log
+import com.example.data.SmsRepository
+import com.example.data.UserPreferencesRepository
+import com.example.domain.SmsClassifierEngine
+import com.example.sms.notification.SmsNotificationHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+/**
+ * Mandatory Default SMS BroadcastReceiver handling android.provider.Telephony.SMS_DELIVER.
+ * Reassembles multipart PDUs, persists incoming SMS into Telephony.Sms.Inbox,
+ * classifies offline, and dispatches category-aware notifications.
+ */
+class SmsDeliverReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION) return
+
+        val smsParts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        if (smsParts.isNullOrEmpty()) return
+
+        // Group multipart SMS fragments by originating sender address
+        val groupedBySender = LinkedHashMap<String, StringBuilder>()
+        val timestampBySender = HashMap<String, Long>()
+
+        for (part in smsParts) {
+            val sender = part.displayOriginatingAddress ?: part.originatingAddress ?: continue
+            val text = part.displayMessageBody ?: part.messageBody.orEmpty()
+            groupedBySender.getOrPut(sender) { StringBuilder() }.append(text)
+            if (!timestampBySender.containsKey(sender)) {
+                val ts = part.timestampMillis
+                timestampBySender[sender] = if (ts > 0L) ts else System.currentTimeMillis()
+            }
+        }
+
+        if (groupedBySender.isEmpty()) return
+
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val repository = SmsRepository(appContext)
+                val prefs = UserPreferencesRepository(appContext).getCurrentPreferences()
+
+                for ((sender, bodyBuilder) in groupedBySender) {
+                    val fullBody = bodyBuilder.toString()
+                    val timestamp = timestampBySender[sender] ?: System.currentTimeMillis()
+
+                    val inserted = repository.insertIncomingSms(
+                        address = sender,
+                        body = fullBody,
+                        timestamp = timestamp,
+                        read = false
+                    )
+
+                    val (displayName, isSavedContact) = repository.resolveContactInfo(sender)
+                    val classification = SmsClassifierEngine.classify(
+                        address = sender,
+                        body = fullBody,
+                        isSavedContact = isSavedContact,
+                        manualOverrides = prefs.senderCategoryOverrides
+                    )
+
+                    SmsNotificationHelper.showIncomingSmsNotification(
+                        context = appContext,
+                        messageId = inserted.messageId,
+                        threadId = inserted.threadId,
+                        address = sender,
+                        displayName = displayName,
+                        body = fullBody,
+                        classification = classification
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error processing incoming SMS_DELIVER", e)
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "SmsDeliverReceiver"
+    }
+}

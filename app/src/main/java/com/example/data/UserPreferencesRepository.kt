@@ -1,0 +1,105 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.SmsCategory
+import com.example.model.ThemeMode
+import com.example.model.ThemePalette
+import com.example.model.UserPreferences
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private val Context.smsPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "sms_manager_preferences"
+)
+
+class UserPreferencesRepository(private val context: Context) {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private object Keys {
+        val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val AUTO_DELETE_OTPS = booleanPreferencesKey("auto_delete_otps")
+        val LAST_OTP_SWEEP_TS = longPreferencesKey("last_otp_sweep_ts")
+        val LAST_OTP_SWEEP_COUNT = intPreferencesKey("last_otp_sweep_count")
+        val SENDER_OVERRIDES_JSON = stringPreferencesKey("sender_overrides_json")
+    }
+
+    val preferencesFlow: Flow<UserPreferences> = context.smsPrefsDataStore.data.map { prefs ->
+        val palette = prefs[Keys.THEME_PALETTE]
+            ?.let { runCatching { ThemePalette.valueOf(it) }.getOrNull() }
+            ?: ThemePalette.CRISP_EDITORIAL
+        val mode = prefs[Keys.THEME_MODE]
+            ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+            ?: ThemeMode.SYSTEM
+        val autoDelete = prefs[Keys.AUTO_DELETE_OTPS] ?: false
+        val lastSweepTs = prefs[Keys.LAST_OTP_SWEEP_TS] ?: 0L
+        val lastSweepCount = prefs[Keys.LAST_OTP_SWEEP_COUNT] ?: 0
+        val overrides = decodeOverrides(prefs[Keys.SENDER_OVERRIDES_JSON])
+
+        UserPreferences(
+            themePalette = palette,
+            themeMode = mode,
+            autoDeleteOtpsEnabled = autoDelete,
+            lastOtpSweepTimestamp = lastSweepTs,
+            lastOtpSweepCount = lastSweepCount,
+            senderCategoryOverrides = overrides
+        )
+    }
+
+    suspend fun getCurrentPreferences(): UserPreferences = preferencesFlow.first()
+
+    suspend fun setThemePalette(palette: ThemePalette) {
+        context.smsPrefsDataStore.edit { it[Keys.THEME_PALETTE] = palette.name }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.smsPrefsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setAutoDeleteOtps(enabled: Boolean) {
+        context.smsPrefsDataStore.edit { it[Keys.AUTO_DELETE_OTPS] = enabled }
+    }
+
+    suspend fun recordOtpSweep(deletedCount: Int, timestamp: Long = System.currentTimeMillis()) {
+        context.smsPrefsDataStore.edit {
+            it[Keys.LAST_OTP_SWEEP_TS] = timestamp
+            it[Keys.LAST_OTP_SWEEP_COUNT] = deletedCount
+        }
+    }
+
+    suspend fun setSenderCategoryOverride(normalizedAddress: String, category: SmsCategory?) {
+        if (normalizedAddress.isBlank()) return
+        context.smsPrefsDataStore.edit { prefs ->
+            val current = decodeOverrides(prefs[Keys.SENDER_OVERRIDES_JSON]).toMutableMap()
+            if (category == null) {
+                current.remove(normalizedAddress)
+            } else {
+                current[normalizedAddress] = category
+            }
+            val encoded = json.encodeToString(current.mapValues { it.value.name })
+            prefs[Keys.SENDER_OVERRIDES_JSON] = encoded
+        }
+    }
+
+    private fun decodeOverrides(raw: String?): Map<String, SmsCategory> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val map = json.decodeFromString<Map<String, String>>(raw)
+            map.mapNotNull { (address, catName) ->
+                runCatching { SmsCategory.valueOf(catName) }.getOrNull()?.let { address to it }
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+}

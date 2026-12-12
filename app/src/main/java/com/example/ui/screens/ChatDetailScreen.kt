@@ -1,0 +1,587 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.telephony.SmsMessage
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.SmsCategory
+import com.example.model.SmsDeliveryStatus
+import com.example.model.SmsMessageItem
+import com.example.ui.components.OtpCopyPill
+import com.example.ui.components.SenderAvatar
+import com.example.ui.components.SenderCategoryOverrideDialog
+import com.example.ui.components.TransactionBadgesRow
+import com.example.ui.components.formatBubbleTime
+import com.example.ui.components.formatChatDateDivider
+import com.example.ui.theme.LocalSmsSemanticColors
+import com.example.ui.theme.TimestampMonoStyle
+import com.example.ui.viewmodel.ActiveChatState
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatDetailScreen(
+    chatState: ActiveChatState,
+    initialDraft: String,
+    snackbarHostState: SnackbarHostState,
+    onNavigateBack: () -> Unit,
+    onSendMessage: (String) -> Unit,
+    onRetryMessage: (SmsMessageItem) -> Unit,
+    onCopyOtp: (String) -> Unit,
+    onSetSenderOverride: (SmsCategory?) -> Unit,
+    onDeleteThread: () -> Unit
+) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val semantics = LocalSmsSemanticColors.current
+
+    var draft by rememberSaveable(chatState.address, initialDraft) { mutableStateOf(initialDraft) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var showOverrideDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(chatState.messages.size) {
+        if (chatState.messages.isNotEmpty()) {
+            listState.animateScrollToItem(chatState.messages.lastIndex)
+        }
+    }
+
+    Scaffold(
+        containerColor = cs.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = cs.surface,
+                    scrolledContainerColor = cs.surfaceContainer
+                ),
+                navigationIcon = {
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier.testTag("chat_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.navigate_back)
+                        )
+                    }
+                },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SenderAvatar(
+                            displayName = chatState.displayName.ifBlank { chatState.address },
+                            category = chatState.category,
+                            size = 38.dp
+                        )
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                            Text(
+                                text = chatState.displayName.ifBlank { chatState.address },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (chatState.isSavedContact && chatState.address != chatState.displayName) {
+                                    Text(
+                                        text = chatState.address,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    onClick = { showOverrideDialog = true },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = cs.surfaceContainerHigh,
+                                    modifier = Modifier.testTag("chat_category_chip")
+                                ) {
+                                    Text(
+                                        text = chatState.category.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.primary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                actions = {
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.testTag("chat_more_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.more_options)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.move_category)) },
+                                leadingIcon = { Icon(Icons.Filled.DriveFileMove, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    showOverrideDialog = true
+                                }
+                            )
+                            if (chatState.address.any { it.isDigit() }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.dial_contact)) },
+                                    leadingIcon = { Icon(Icons.Filled.Call, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        val dialIntent = Intent(
+                                            Intent.ACTION_DIAL,
+                                            Uri.parse("tel:${Uri.encode(chatState.address)}")
+                                        )
+                                        runCatching { context.startActivity(dialIntent) }
+                                    }
+                                )
+                            }
+                            if (chatState.threadId > 0L) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.delete_thread),
+                                            color = cs.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = cs.error
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showDeleteConfirm = true
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+        ) {
+            if (chatState.isLoading) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (chatState.messages.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Start your conversation with ${chatState.displayName.ifBlank { chatState.address }}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = chatState.messages,
+                            key = { _, msg -> msg.id }
+                        ) { index, message ->
+                            val currentDateLabel = formatChatDateDivider(message.timestamp)
+                            val previousDateLabel = if (index > 0) {
+                                formatChatDateDivider(chatState.messages[index - 1].timestamp)
+                            } else null
+
+                            if (currentDateLabel != previousDateLabel) {
+                                DateDividerPill(label = currentDateLabel)
+                            }
+
+                            MessageBubbleItem(
+                                message = message,
+                                onCopyOtp = onCopyOtp,
+                                onRetry = { onRetryMessage(message) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Sticky Bottom Composer with live SMS segment counter
+            Surface(
+                color = cs.surface,
+                tonalElevation = 3.dp,
+                border = BorderStroke(1.dp, semantics.cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    val segmentHint = remember(draft) {
+                        if (draft.isEmpty()) "" else {
+                            val calc = runCatching { SmsMessage.calculateLength(draft, false) }.getOrNull()
+                            if (calc != null && calc.size >= 3) {
+                                val segments = calc[0]
+                                val remaining = calc[2]
+                                if (segments > 1) "$remaining left · $segments SMS" else "${draft.length}/160 · 1 SMS"
+                            } else {
+                                "${draft.length} chars"
+                            }
+                        }
+                    }
+                    if (segmentHint.isNotEmpty()) {
+                        Text(
+                            text = segmentHint,
+                            style = TimestampMonoStyle,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .padding(end = 6.dp, bottom = 4.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            placeholder = {
+                                Text(stringResource(R.string.message_input_placeholder))
+                            },
+                            maxLines = 5,
+                            shape = RoundedCornerShape(22.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = cs.surfaceContainerLow,
+                                unfocusedContainerColor = cs.surfaceContainerLow,
+                                unfocusedBorderColor = semantics.cardBorder,
+                                focusedBorderColor = cs.primary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("chat_message_input")
+                        )
+
+                        FilledIconButton(
+                            onClick = {
+                                val textToSend = draft.trim()
+                                if (textToSend.isNotEmpty()) {
+                                    onSendMessage(textToSend)
+                                    draft = ""
+                                }
+                            },
+                            enabled = draft.isNotBlank() && !chatState.isSending,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(50.dp)
+                                .testTag("chat_send_button")
+                        ) {
+                            if (chatState.isSending) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = cs.onPrimary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = stringResource(R.string.send_message)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showOverrideDialog) {
+        SenderCategoryOverrideDialog(
+            senderDisplayName = chatState.displayName.ifBlank { chatState.address },
+            currentCategory = chatState.category,
+            isManualOverride = chatState.isManualOverride,
+            onSelectCategory = { cat -> onSetSenderOverride(cat) },
+            onResetAuto = { onSetSenderOverride(null) },
+            onDismiss = { showOverrideDialog = false }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete conversation?") },
+            text = {
+                Text("All messages in this thread with ${chatState.displayName} will be permanently removed from your device.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteThread()
+                    }
+                ) {
+                    Text("Delete", color = cs.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DateDividerPill(label: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MessageBubbleItem(
+    message: SmsMessageItem,
+    onCopyOtp: (String) -> Unit,
+    onRetry: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val semantics = LocalSmsSemanticColors.current
+    val isOutgoing = !message.isIncoming
+
+    val bubbleBg = if (isOutgoing) semantics.outgoingBubble else semantics.incomingBubble
+    val bubbleFg = if (isOutgoing) semantics.onOutgoingBubble else semantics.onIncomingBubble
+    val bubbleShape = if (isOutgoing) {
+        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp)
+    } else {
+        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
+    ) {
+        Surface(
+            shape = bubbleShape,
+            color = bubbleBg,
+            border = if (isOutgoing) null else BorderStroke(1.dp, semantics.cardBorder),
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .then(
+                    if (message.deliveryStatus == SmsDeliveryStatus.FAILED) {
+                        Modifier.clickable(onClick = onRetry)
+                    } else Modifier
+                )
+                .testTag("message_bubble_${message.id}")
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (!isOutgoing && message.transactionInfo != null) {
+                    TransactionBadgesRow(info = message.transactionInfo)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                Text(
+                    text = message.body,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = bubbleFg
+                )
+
+                if (!isOutgoing && !message.extractedOtp.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OtpCopyPill(
+                        otpCode = message.extractedOtp,
+                        onCopy = { onCopyOtp(message.extractedOtp) },
+                        testTag = "bubble_copy_otp_${message.id}"
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier.align(Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = formatBubbleTime(message.timestamp),
+                        style = TimestampMonoStyle,
+                        color = bubbleFg.copy(alpha = 0.72f)
+                    )
+                    if (isOutgoing) {
+                        DeliveryStatusBadge(
+                            status = message.deliveryStatus,
+                            tint = bubbleFg.copy(alpha = 0.88f)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isOutgoing && message.deliveryStatus == SmsDeliveryStatus.FAILED) {
+            Text(
+                text = stringResource(R.string.status_failed),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.error,
+                modifier = Modifier
+                    .padding(top = 4.dp, end = 4.dp)
+                    .clickable(onClick = onRetry)
+                    .testTag("retry_failed_sms_${message.id}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeliveryStatusBadge(
+    status: SmsDeliveryStatus,
+    tint: androidx.compose.ui.graphics.Color
+) {
+    when (status) {
+        SmsDeliveryStatus.SENDING -> Icon(
+            imageVector = Icons.Filled.Schedule,
+            contentDescription = stringResource(R.string.status_sending),
+            tint = tint,
+            modifier = Modifier.size(14.dp)
+        )
+        SmsDeliveryStatus.SENT -> Icon(
+            imageVector = Icons.Filled.Check,
+            contentDescription = stringResource(R.string.status_sent),
+            tint = tint,
+            modifier = Modifier.size(14.dp)
+        )
+        SmsDeliveryStatus.DELIVERED -> Icon(
+            imageVector = Icons.Filled.DoneAll,
+            contentDescription = stringResource(R.string.status_delivered),
+            tint = tint,
+            modifier = Modifier.size(15.dp)
+        )
+        SmsDeliveryStatus.FAILED -> Icon(
+            imageVector = Icons.Filled.ErrorOutline,
+            contentDescription = stringResource(R.string.status_failed),
+            tint = MaterialTheme.colorScheme.errorContainer,
+            modifier = Modifier.size(15.dp)
+        )
+        SmsDeliveryStatus.NONE -> Unit
+    }
+}

@@ -1,0 +1,677 @@
+package com.example.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallReceived
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.SmsCategory
+import com.example.model.TransactionDirection
+import com.example.model.TransactionInfo
+import com.example.ui.theme.AmountBadgeTextStyle
+import com.example.ui.theme.LocalSmsSemanticColors
+import com.example.ui.theme.OtpCodeTextStyle
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
+fun categoryIcon(category: SmsCategory): ImageVector = when (category) {
+    SmsCategory.PERSONAL -> Icons.Filled.Person
+    SmsCategory.TRANSACTIONS -> Icons.Filled.AccountBalance
+    SmsCategory.OTPS -> Icons.Filled.Key
+    SmsCategory.PROMOTIONS -> Icons.Filled.LocalOffer
+}
+
+fun formatRelativeTimestamp(timestamp: Long): String {
+    if (timestamp <= 0L) return ""
+    val now = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { timeInMillis = timestamp }
+    val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
+    val sameDay = sameYear && now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
+    val yesterday = sameYear && now.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR) == 1
+
+    return when {
+        sameDay -> SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestamp))
+        yesterday -> "Yesterday"
+        sameYear -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(timestamp))
+        else -> SimpleDateFormat("dd/MM/yy", Locale.getDefault()).format(Date(timestamp))
+    }
+}
+
+fun formatChatDateDivider(timestamp: Long): String {
+    val now = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { timeInMillis = timestamp }
+    val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
+    val sameDay = sameYear && now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
+    val yesterday = sameYear && now.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR) == 1
+
+    return when {
+        sameDay -> "Today"
+        yesterday -> "Yesterday"
+        sameYear -> SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(Date(timestamp))
+        else -> SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(timestamp))
+    }
+}
+
+fun formatBubbleTime(timestamp: Long): String {
+    return SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestamp))
+}
+
+@Composable
+fun SenderAvatar(
+    displayName: String,
+    category: SmsCategory,
+    size: Dp = 46.dp,
+    modifier: Modifier = Modifier
+) {
+    val semantics = LocalSmsSemanticColors.current
+    val cs = MaterialTheme.colorScheme
+
+    val (containerColor, contentColor) = when (category) {
+        SmsCategory.TRANSACTIONS -> cs.secondaryContainer to cs.onSecondaryContainer
+        SmsCategory.OTPS -> semantics.otpContainer to semantics.onOtpContainer
+        SmsCategory.PROMOTIONS -> semantics.promoContainer to semantics.onPromoContainer
+        SmsCategory.PERSONAL -> {
+            val palette = listOf(
+                cs.primaryContainer to cs.onPrimaryContainer,
+                cs.secondaryContainer to cs.onSecondaryContainer,
+                cs.tertiaryContainer to cs.onTertiaryContainer
+            )
+            palette[abs(displayName.hashCode()) % palette.size]
+        }
+    }
+
+    val initials = remember(displayName) {
+        val clean = displayName.trim()
+        val words = clean.split(Regex("""[\s-]+""")).filter { it.isNotBlank() }
+        when {
+            words.size >= 2 && words[0].first().isLetter() ->
+                "${words[0].first().uppercaseChar()}${words[1].first().uppercaseChar()}"
+            clean.isNotEmpty() && clean.first().isLetter() ->
+                clean.take(2).uppercase(Locale.getDefault())
+            else -> ""
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(14.dp))
+            .background(containerColor),
+        contentAlignment = Alignment.Center
+    ) {
+        if (category == SmsCategory.PERSONAL && initials.isNotEmpty()) {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = contentColor
+            )
+        } else {
+            Icon(
+                imageVector = categoryIcon(category),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(size * 0.48f)
+            )
+        }
+    }
+}
+
+@Composable
+fun OtpCopyPill(
+    otpCode: String,
+    onCopy: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "copy_otp_button"
+) {
+    val semantics = LocalSmsSemanticColors.current
+    val haptic = LocalHapticFeedback.current
+    var copiedRecently by remember(otpCode) { mutableStateOf(false) }
+
+    LaunchedEffect(copiedRecently) {
+        if (copiedRecently) {
+            delay(2000L)
+            copiedRecently = false
+        }
+    }
+
+    val bgColor by animateColorAsState(
+        targetValue = if (copiedRecently) semantics.creditContainer else semantics.otpContainer,
+        label = "otp_pill_bg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (copiedRecently) semantics.onCreditContainer else semantics.onOtpContainer,
+        label = "otp_pill_fg"
+    )
+
+    Surface(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            copiedRecently = true
+            onCopy()
+        },
+        shape = RoundedCornerShape(12.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.25f)),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (copiedRecently) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                contentDescription = stringResource(R.string.copy_otp, otpCode),
+                tint = fgColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = if (copiedRecently) "Copied $otpCode" else "Copy $otpCode",
+                style = OtpCodeTextStyle,
+                color = fgColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TransactionBadgesRow(
+    info: TransactionInfo,
+    modifier: Modifier = Modifier
+) {
+    val semantics = LocalSmsSemanticColors.current
+    val cs = MaterialTheme.colorScheme
+
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // Bank / UPI issuer pill
+        if (!info.bankName.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = cs.surfaceContainerHigh
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AccountBalance,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = buildString {
+                            append(info.bankName)
+                            if (!info.accountHint.isNullOrBlank()) {
+                                append(" ")
+                                append(info.accountHint)
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurface
+                    )
+                }
+            }
+        }
+
+        // Amount + Direction semantic pill
+        val (dirBg, dirFg, dirLabel, dirIcon) = when (info.direction) {
+            TransactionDirection.DEBIT -> Quad(
+                semantics.debitContainer,
+                semantics.onDebitContainer,
+                stringResource(R.string.tx_debited),
+                Icons.AutoMirrored.Filled.CallMade
+            )
+            TransactionDirection.CREDIT -> Quad(
+                semantics.creditContainer,
+                semantics.onCreditContainer,
+                stringResource(R.string.tx_credited),
+                Icons.AutoMirrored.Filled.CallReceived
+            )
+            TransactionDirection.INFO -> Quad(
+                cs.primaryContainer,
+                cs.onPrimaryContainer,
+                stringResource(R.string.tx_alert),
+                Icons.Filled.AccountBalance
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = dirBg
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = dirIcon,
+                    contentDescription = dirLabel,
+                    tint = dirFg,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = if (!info.amountDisplay.isNullOrBlank()) {
+                        "${info.amountDisplay} · $dirLabel"
+                    } else {
+                        dirLabel
+                    },
+                    style = AmountBadgeTextStyle,
+                    color = dirFg
+                )
+            }
+        }
+    }
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@Composable
+fun DefaultSmsSetupBanner(
+    onSetDefaultClick: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("default_sms_banner"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = cs.primaryContainer),
+        border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.2f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.primary,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Sms,
+                                contentDescription = null,
+                                tint = cs.onPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = stringResource(R.string.default_sms_banner_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onPrimaryContainer
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.default_sms_banner_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onPrimaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("dismiss_default_banner_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Dismiss banner",
+                        tint = cs.onPrimaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onSetDefaultClick,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("set_default_sms_button")
+            ) {
+                Text(stringResource(R.string.set_default_sms_action))
+            }
+        }
+    }
+}
+
+@Composable
+fun PermissionOnboardingView(
+    isDefaultSmsApp: Boolean,
+    onGrantPermissions: () -> Unit,
+    onSetDefaultSms: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val semantics = LocalSmsSemanticColors.current
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
+            border = BorderStroke(1.dp, semantics.cardBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_offline_inbox_art_1796883693415),
+                    contentDescription = "Offline sorted SMS illustration",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(176.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = semantics.privacyBadgeContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = semantics.onPrivacyBadgeContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.privacy_offline_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = semantics.onPrivacyBadgeContainer
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = stringResource(R.string.grant_permissions_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = cs.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.grant_permissions_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Button(
+                    onClick = onGrantPermissions,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("grant_permissions_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Security,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.grant_permissions_action))
+                }
+                if (!isDefaultSmsApp) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onSetDefaultSms,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("onboarding_default_sms_button")
+                    ) {
+                        Text(stringResource(R.string.default_sms_banner_title))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CategoryEmptyState(
+    category: SmsCategory,
+    searchQuery: String,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = cs.surfaceContainerHigh,
+            modifier = Modifier.size(68.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = categoryIcon(category),
+                    contentDescription = null,
+                    tint = cs.primary,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = if (searchQuery.isNotBlank()) {
+                "No matches for \"$searchQuery\""
+            } else {
+                "No ${category.label} messages yet"
+            },
+            style = MaterialTheme.typography.titleMedium,
+            color = cs.onSurface,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (searchQuery.isNotBlank()) {
+                "Try searching a contact name, phone number, bank name, or OTP code."
+            } else when (category) {
+                SmsCategory.PERSONAL -> "Conversations with your contacts and 10-digit numbers will appear here."
+                SmsCategory.TRANSACTIONS -> "Bank, UPI, debit, credit, and balance alerts are automatically grouped here."
+                SmsCategory.OTPS -> "Verification codes with 1-tap Copy OTP pills will appear here."
+                SmsCategory.PROMOTIONS -> "Bulk offers and marketing sender IDs stay quietly tucked away here."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = cs.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+fun SenderCategoryOverrideDialog(
+    senderDisplayName: String,
+    currentCategory: SmsCategory,
+    isManualOverride: Boolean,
+    onSelectCategory: (SmsCategory) -> Unit,
+    onResetAuto: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Sort \"$senderDisplayName\"",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Choose which tab future and existing messages from this sender appear in:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                SmsCategory.entries.forEach { cat ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onSelectCategory(cat)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                            .testTag("override_category_${cat.name.lowercase()}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = currentCategory == cat,
+                            onClick = null
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Icon(
+                            imageVector = categoryIcon(cat),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = cat.label,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (isManualOverride) {
+                FilledTonalButton(
+                    onClick = {
+                        onResetAuto()
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("reset_auto_category_button")
+                ) {
+                    Text(stringResource(R.string.reset_auto_category))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}

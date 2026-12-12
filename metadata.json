@@ -1,0 +1,6 @@
+{
+  "name": "Sms Manager",
+  "description": "Offline-first Android Default SMS Organizer with local smart sorting into Personal, Transactions, OTPs, and Promotions, 1-tap OTP copy, transaction badges, and automatic 24-hour OTP cleanup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

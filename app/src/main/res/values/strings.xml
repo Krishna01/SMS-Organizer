@@ -1,0 +1,85 @@
+<resources>
+    <string name="app_name">Sms Manager</string>
+
+    <!-- Tabs -->
+    <string name="tab_personal">Personal</string>
+    <string name="tab_transactions">Transactions</string>
+    <string name="tab_otps">OTPs</string>
+    <string name="tab_promotions">Promotions</string>
+
+    <!-- Inbox & Search -->
+    <string name="search_placeholder">Search messages, banks, OTPs…</string>
+    <string name="search_clear">Clear search</string>
+    <string name="new_message">New message</string>
+    <string name="settings_title">Settings</string>
+    <string name="navigate_back">Navigate back</string>
+    <string name="more_options">More options</string>
+    <string name="privacy_offline_badge">100% On-Device · Zero Cloud</string>
+
+    <!-- Default SMS & Permissions -->
+    <string name="default_sms_banner_title">Set Sms Manager as Default SMS</string>
+    <string name="default_sms_banner_subtitle">Required on Android to receive, send, mark read, and auto-delete expired OTPs.</string>
+    <string name="set_default_sms_action">Set Default</string>
+    <string name="grant_permissions_title">Private, Offline SMS Access</string>
+    <string name="grant_permissions_subtitle">Sms Manager sorts Personal, Bank, OTP, and Promo messages strictly on your device with zero internet access.</string>
+    <string name="grant_permissions_action">Grant SMS &amp; Contacts Access</string>
+    <string name="default_sms_active">Active Default SMS App</string>
+    <string name="default_sms_inactive">Read-only mode (not Default SMS)</string>
+
+    <!-- OTP & Transactions -->
+    <string name="copy_otp">Copy %1$s</string>
+    <string name="otp_copied">Copied %1$s</string>
+    <string name="otp_copied_toast">OTP %1$s copied to clipboard</string>
+    <string name="sweep_now">Sweep Now</string>
+    <string name="auto_delete_otps_title">Auto-delete OTPs older than 24h</string>
+    <string name="auto_delete_otps_subtitle">Background cleanup removes expired verification codes automatically.</string>
+    <string name="tx_debited">Debited</string>
+    <string name="tx_credited">Credited</string>
+    <string name="tx_alert">Alert</string>
+
+    <!-- Chat Detail -->
+    <string name="message_input_placeholder">Text message</string>
+    <string name="send_message">Send message</string>
+    <string name="status_sending">Sending…</string>
+    <string name="status_sent">Sent</string>
+    <string name="status_delivered">Delivered</string>
+    <string name="status_failed">Failed · Tap to retry</string>
+    <string name="move_category">Move sender to category</string>
+    <string name="reset_auto_category">Reset to automatic sorting</string>
+    <string name="delete_thread">Delete conversation</string>
+    <string name="mark_as_read">Mark as Read</string>
+    <string name="dial_contact">Call sender</string>
+
+    <!-- Compose New -->
+    <string name="compose_title">New Message</string>
+    <string name="compose_to_placeholder">Name or phone number</string>
+    <string name="compose_start_chat">Message %1$s</string>
+    <string name="compose_contacts_header">Contacts</string>
+    <string name="compose_no_contacts">No matching contacts. Enter any phone number above to start chatting.</string>
+
+    <!-- Settings & Theme Studio -->
+    <string name="settings_section_role">Default SMS &amp; Privacy</string>
+    <string name="settings_section_appearance">Theme Studio</string>
+    <string name="settings_section_otp">OTP Auto-Cleanup</string>
+    <string name="settings_section_overrides">Custom Sender Rules</string>
+    <string name="theme_mode_system">System</string>
+    <string name="theme_mode_light">Light</string>
+    <string name="theme_mode_dark">Dark</string>
+    <string name="theme_editorial">Crisp Editorial</string>
+    <string name="theme_oled">OLED Dark Privacy</string>
+    <string name="theme_warm">Warm Organic</string>
+    <string name="theme_dynamic">Material You</string>
+
+    <!-- Notification Channels -->
+    <string name="channel_personal_name">Personal Messages</string>
+    <string name="channel_personal_desc">SMS from contacts and phone numbers</string>
+    <string name="channel_otp_name">OTPs &amp; Verification Codes</string>
+    <string name="channel_otp_desc">One-time passcodes with 1-tap Copy OTP</string>
+    <string name="channel_transactions_name">Bank &amp; UPI Transactions</string>
+    <string name="channel_transactions_desc">Debit, credit, and balance alerts</string>
+    <string name="channel_promotions_name">Promotions &amp; Offers</string>
+    <string name="channel_promotions_desc">Marketing and bulk sender messages</string>
+    <string name="notif_action_mark_read">Mark as Read</string>
+    <string name="notif_action_copy_otp">Copy OTP %1$s</string>
+    <string name="mms_placeholder_body">Multimedia message (MMS) received</string>
+</resources>
