@@ -90,7 +90,9 @@ data class ConversationThread(
     val isArchived: Boolean = false,
     val hasOtp: Boolean = false,
     val hasStarred: Boolean = false,
-    val hasReminder: Boolean = false
+    val hasReminder: Boolean = false,
+    val latestSmsId: Long = -1L,
+    val latestBody: String = ""
 )
 
 data class ContactItem(

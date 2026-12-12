@@ -157,6 +157,7 @@ class SmsRepository(private val context: Context) {
             val threadId: Long,
             val address: String,
             val normalizedAddress: String,
+            val latestSmsId: Long,
             val latestBody: String,
             val latestTimestamp: Long,
             var unreadCount: Int = 0,
@@ -191,7 +192,7 @@ class SmsRepository(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val smsId = cursor.getLong(idIdx)
                     val msgMeta = messageMetaBySmsId[smsId]
-                    if (!includeHidden && msgMeta != null && (msgMeta.isDeleted || msgMeta.isArchived)) {
+                    if (msgMeta != null && (msgMeta.isDeleted || (!includeHidden && msgMeta.isArchived))) {
                         continue
                     }
 
@@ -225,6 +226,7 @@ class SmsRepository(private val context: Context) {
                             threadId = threadId,
                             address = address,
                             normalizedAddress = normalized,
+                            latestSmsId = smsId,
                             latestBody = body,
                             latestTimestamp = timestamp,
                             unreadCount = if (isIncoming && !isRead) 1 else 0,
@@ -283,7 +285,9 @@ class SmsRepository(private val context: Context) {
                 isArchived = senderMeta?.isArchived == true,
                 hasOtp = acc.hasOtp,
                 hasStarred = acc.hasStarred,
-                hasReminder = acc.hasReminder
+                hasReminder = acc.hasReminder,
+                latestSmsId = acc.latestSmsId,
+                latestBody = acc.latestBody
             )
         }.sortedWith(
             compareByDescending<ConversationThread> {

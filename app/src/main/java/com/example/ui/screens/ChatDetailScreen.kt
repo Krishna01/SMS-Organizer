@@ -28,12 +28,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -46,7 +49,10 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,8 +68,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,6 +107,12 @@ import com.example.ui.components.formatChatDateDivider
 import com.example.ui.theme.LocalSmsSemanticColors
 import com.example.ui.theme.TimestampMonoStyle
 import com.example.ui.viewmodel.ActiveChatState
+import com.example.ui.viewmodel.PendingManualReminderDraft
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,6 +129,9 @@ fun ChatDetailScreen(
     onToggleStarMessages: (List<SmsMessageItem>) -> Unit,
     onArchiveMessages: (List<SmsMessageItem>) -> Unit,
     onAddReminderFromMessage: (SmsMessageItem) -> Unit,
+    pendingManualReminder: PendingManualReminderDraft?,
+    onConfirmManualReminder: (PendingManualReminderDraft, String, Long) -> Unit,
+    onDismissManualReminder: () -> Unit,
     onForwardMessage: (String) -> Unit,
     onTogglePinSender: () -> Unit,
     onToggleMuteSender: () -> Unit,
@@ -659,6 +677,16 @@ fun ChatDetailScreen(
         )
     }
 
+    if (pendingManualReminder != null) {
+        ManualReminderPickerDialog(
+            draft = pendingManualReminder,
+            onDismiss = onDismissManualReminder,
+            onConfirm = { customTitle, dueMillis ->
+                onConfirmManualReminder(pendingManualReminder, customTitle, dueMillis)
+            }
+        )
+    }
+
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
@@ -852,5 +880,178 @@ private fun DeliveryStatusBadge(
             modifier = Modifier.size(15.dp)
         )
         SmsDeliveryStatus.NONE -> Unit
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManualReminderPickerDialog(
+    draft: PendingManualReminderDraft,
+    onDismiss: () -> Unit,
+    onConfirm: (customTitle: String, dueTimestamp: Long) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    // Start with no pre-selected date so the user explicitly chooses a due date (no "now + 1 day" default).
+    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = null)
+    val nowCal = remember { Calendar.getInstance() }
+    val timePickerState = rememberTimePickerState(
+        initialHour = nowCal.get(Calendar.HOUR_OF_DAY),
+        initialMinute = nowCal.get(Calendar.MINUTE),
+        is24Hour = false
+    )
+    var stepPickTime by remember(draft.message.id) { mutableStateOf(false) }
+    var titleInput by rememberSaveable(draft.message.id) { mutableStateOf("") }
+
+    if (!stepPickTime) {
+        DatePickerDialog(
+            onDismissRequest = onDismiss,
+            confirmButton = {
+                TextButton(
+                    onClick = { stepPickTime = true },
+                    enabled = datePickerState.selectedDateMillis != null,
+                    modifier = Modifier.testTag("manual_reminder_date_next_button")
+                ) {
+                    Text("Next: Time & Title")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("manual_reminder_date_cancel_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        ) {
+            DatePicker(
+                state = datePickerState,
+                title = {
+                    Text(
+                        text = "Choose reminder due date",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 24.dp, top = 16.dp, end = 24.dp)
+                    )
+                },
+                modifier = Modifier.testTag("manual_reminder_date_picker")
+            )
+        }
+    } else {
+        val selectedUtcDateMillis = datePickerState.selectedDateMillis
+        val dateLabel = remember(selectedUtcDateMillis) {
+            if (selectedUtcDateMillis == null) {
+                ""
+            } else {
+                SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault()).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }.format(Date(selectedUtcDateMillis))
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = {
+                Text(
+                    text = "Set time & optional title",
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = cs.primaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { stepPickTime = false }
+                            .testTag("manual_reminder_change_date_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CalendarMonth,
+                                    contentDescription = null,
+                                    tint = cs.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = dateLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cs.onPrimaryContainer
+                                )
+                            }
+                            Text(
+                                text = "Change",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.primary
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = titleInput,
+                        onValueChange = { titleInput = it },
+                        label = { Text("Title (optional)") },
+                        placeholder = { Text(draft.suggestedTitle) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manual_reminder_title_input")
+                    )
+
+                    TimePicker(
+                        state = timePickerState,
+                        modifier = Modifier.testTag("manual_reminder_time_picker")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val utcMillis = datePickerState.selectedDateMillis ?: return@Button
+                        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                            timeInMillis = utcMillis
+                        }
+                        val localDueMillis = Calendar.getInstance().apply {
+                            clear()
+                            set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+                            set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+                            set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+                            set(Calendar.HOUR_OF_DAY, timePickerState.hour)
+                            set(Calendar.MINUTE, timePickerState.minute)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }.timeInMillis
+                        onConfirm(titleInput, localDueMillis)
+                    },
+                    enabled = datePickerState.selectedDateMillis != null,
+                    modifier = Modifier.testTag("manual_reminder_save_button")
+                ) {
+                    Text("Save Reminder")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { stepPickTime = false },
+                    modifier = Modifier.testTag("manual_reminder_back_button")
+                ) {
+                    Text("Back")
+                }
+            }
+        )
     }
 }

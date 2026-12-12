@@ -754,29 +754,35 @@ fun CategoryEmptyState(
 @Composable
 fun SenderCategoryOverrideDialog(
     senderDisplayName: String,
-    currentCategory: SmsCategory,
+    currentCategory: SmsCategory?,
     isManualOverride: Boolean,
     onSelectCategory: (SmsCategory) -> Unit,
     onResetAuto: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    titleOverride: String? = null,
+    subtitleOverride: String? = null
 ) {
+    val inboxCategories = remember {
+        listOf(SmsCategory.PERSONAL, SmsCategory.TRANSACTIONS, SmsCategory.PROMOTIONS)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Sort \"$senderDisplayName\"",
+                text = titleOverride ?: "Sort \"$senderDisplayName\"",
                 style = MaterialTheme.typography.titleLarge
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Choose which tab future and existing messages from this sender appear in:",
+                    text = subtitleOverride
+                        ?: "Choose which tab future and existing messages from this sender appear in:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                SmsCategory.entries.forEach { cat ->
+                inboxCategories.forEach { cat ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

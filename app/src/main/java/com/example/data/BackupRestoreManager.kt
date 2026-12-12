@@ -8,6 +8,9 @@ import com.example.data.local.OtpRecordEntity
 import com.example.data.local.ReminderEntity
 import com.example.data.local.SenderMetaEntity
 import com.example.data.local.SmsManagerDatabase
+import com.example.domain.ReminderParser
+import com.example.domain.ReminderType
+import com.example.domain.SmsClassifierEngine
 import com.example.model.SmsCategory
 import com.example.model.ThemeMode
 import com.example.model.ThemePalette
@@ -25,8 +28,8 @@ import java.nio.charset.StandardCharsets
 
 @Serializable
 data class BackupFilePayload(
-    val formatMagic: String = BackupRestoreManager.FORMAT_MAGIC,
-    val schemaVersion: Int = BackupRestoreManager.CURRENT_SCHEMA_VERSION,
+    val formatMagic: String = "",
+    val schemaVersion: Int = 0,
     val exportedAt: Long = 0L,
     val includesSmsMessages: Boolean = false,
     val settings: BackupSettingsDto = BackupSettingsDto(),
@@ -49,9 +52,9 @@ data class BackupSettingsDto(
 
 @Serializable
 data class SenderMetaBackupDto(
-    val normalizedAddress: String,
-    val address: String,
-    val displayName: String,
+    val normalizedAddress: String = "",
+    val address: String = "",
+    val displayName: String = "",
     val isPinned: Boolean = false,
     val pinnedAt: Long = 0L,
     val isArchived: Boolean = false,
@@ -63,12 +66,12 @@ data class SenderMetaBackupDto(
 @Serializable
 data class MessageMetaBackupDto(
     val smsId: Long,
-    val threadId: Long,
-    val address: String,
-    val displayName: String,
-    val body: String,
-    val timestamp: Long,
-    val isIncoming: Boolean,
+    val threadId: Long = -1L,
+    val address: String = "",
+    val displayName: String = "",
+    val body: String = "",
+    val timestamp: Long = 0L,
+    val isIncoming: Boolean = true,
     val isStarred: Boolean = false,
     val isArchived: Boolean = false,
     val isDeleted: Boolean = false,
@@ -81,10 +84,10 @@ data class MessageMetaBackupDto(
 data class ReminderBackupDto(
     val smsId: Long = -1L,
     val threadId: Long = -1L,
-    val address: String,
-    val displayName: String,
-    val type: String,
-    val title: String,
+    val address: String = "",
+    val displayName: String = "",
+    val type: String = ReminderType.MANUAL.code,
+    val title: String = "",
     val subtitle: String = "",
     val amountDisplay: String? = null,
     val minDueDisplay: String? = null,
@@ -96,18 +99,19 @@ data class ReminderBackupDto(
     val isCompleted: Boolean = false,
     val snoozedUntil: Long = 0L,
     val lastNotifiedAt: Long = 0L,
-    val createdAt: Long = 0L
+    val createdAt: Long = 0L,
+    val dedupeKey: String = ""
 )
 
 @Serializable
 data class OtpRecordBackupDto(
     val smsId: Long,
-    val threadId: Long,
-    val address: String,
-    val displayName: String,
-    val body: String,
-    val otpCode: String,
-    val timestamp: Long,
+    val threadId: Long = -1L,
+    val address: String = "",
+    val displayName: String = "",
+    val body: String = "",
+    val otpCode: String = "",
+    val timestamp: Long = 0L,
     val copiedAt: Long = 0L
 )
 
@@ -155,127 +159,145 @@ class BackupRestoreManager(
         prettyPrint = false
     }
 
+    suspend fun buildBackupPayload(
+        includeSmsMessages: Boolean,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): BackupFilePayload = withContext(Dispatchers.IO) {
+        onProgress(0.08f, "Reading app preferences and labels...")
+        val prefs = prefsRepository.getCurrentPreferences()
+
+        onProgress(0.20f, "Collecting starred, archived, blocked, pinned, and muted data...")
+        val senders = database.senderMetaDao().getAllSync()
+        val messages = database.messageMetaDao().getAllSync()
+        val reminders = database.reminderDao().getAllSync()
+        val otpRecords = database.otpRecordDao().getAllSync()
+
+        val exportedSms = if (includeSmsMessages) {
+            if (!DefaultSmsRoleHelper.hasReadSmsPermission(context)) {
+                emptyList()
+            } else {
+                onProgress(0.35f, "Reading SMS messages from device...")
+                smsRepository.exportAllSmsForBackup { processed, total ->
+                    val ratio = if (total > 0) processed.toFloat() / total.toFloat() else 1f
+                    onProgress(0.35f + ratio * 0.35f, "Exporting SMS messages ($processed / $total)...")
+                }.map { rec ->
+                    SmsMessageBackupDto(
+                        address = rec.address,
+                        body = rec.body,
+                        date = rec.date,
+                        dateSent = rec.dateSent,
+                        read = rec.read,
+                        seen = rec.seen,
+                        type = rec.type,
+                        status = rec.status
+                    )
+                }
+            }
+        } else {
+            emptyList()
+        }
+
+        onProgress(0.75f, "Packaging single backup file...")
+        val exportedAt = System.currentTimeMillis()
+        BackupFilePayload(
+            formatMagic = FORMAT_MAGIC,
+            schemaVersion = CURRENT_SCHEMA_VERSION,
+            exportedAt = exportedAt,
+            includesSmsMessages = includeSmsMessages && exportedSms.isNotEmpty(),
+            settings = BackupSettingsDto(
+                themePalette = prefs.themePalette.name,
+                themeMode = prefs.themeMode.name,
+                autoDeleteOtpsEnabled = prefs.autoDeleteOtpsEnabled,
+                autoMarkReadOnOtpCopy = prefs.autoMarkReadOnOtpCopy,
+                sensitiveOtpClipboard = prefs.sensitiveOtpClipboard,
+                senderCategoryOverrides = prefs.senderCategoryOverrides.mapValues { it.value.name }
+            ),
+            senderMeta = senders.map {
+                SenderMetaBackupDto(
+                    normalizedAddress = it.normalizedAddress,
+                    address = it.address,
+                    displayName = it.displayName,
+                    isPinned = it.isPinned,
+                    pinnedAt = it.pinnedAt,
+                    isArchived = it.isArchived,
+                    isMuted = it.isMuted,
+                    isBlocked = it.isBlocked,
+                    updatedAt = it.updatedAt
+                )
+            },
+            messageMeta = messages.map {
+                MessageMetaBackupDto(
+                    smsId = it.smsId,
+                    threadId = it.threadId,
+                    address = it.address,
+                    displayName = it.displayName,
+                    body = it.body,
+                    timestamp = it.timestamp,
+                    isIncoming = it.isIncoming,
+                    isStarred = it.isStarred,
+                    isArchived = it.isArchived,
+                    isDeleted = it.isDeleted,
+                    hasReminder = it.hasReminder,
+                    deletedAt = it.deletedAt,
+                    updatedAt = it.updatedAt
+                )
+            },
+            reminders = reminders.map {
+                ReminderBackupDto(
+                    smsId = it.smsId,
+                    threadId = it.threadId,
+                    address = it.address,
+                    displayName = it.displayName,
+                    type = it.type,
+                    title = it.title,
+                    subtitle = it.subtitle,
+                    amountDisplay = it.amountDisplay,
+                    minDueDisplay = it.minDueDisplay,
+                    pnr = it.pnr,
+                    fromLocation = it.fromLocation,
+                    toLocation = it.toLocation,
+                    journeyTimeDisplay = it.journeyTimeDisplay,
+                    dueTimestamp = it.dueTimestamp,
+                    isCompleted = it.isCompleted,
+                    snoozedUntil = it.snoozedUntil,
+                    lastNotifiedAt = it.lastNotifiedAt,
+                    createdAt = it.createdAt,
+                    dedupeKey = it.dedupeKey
+                )
+            },
+            otpRecords = otpRecords.map {
+                OtpRecordBackupDto(
+                    smsId = it.smsId,
+                    threadId = it.threadId,
+                    address = it.address,
+                    displayName = it.displayName,
+                    body = it.body,
+                    otpCode = it.otpCode,
+                    timestamp = it.timestamp,
+                    copiedAt = it.copiedAt
+                )
+            },
+            smsMessages = exportedSms
+        )
+    }
+
+    suspend fun exportToJson(
+        includeSmsMessages: Boolean = false,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = buildBackupPayload(includeSmsMessages, onProgress)
+            json.encodeToString(payload)
+        }
+    }
+
     suspend fun exportToUri(
         uri: Uri,
         includeSmsMessages: Boolean,
         onProgress: (Float, String) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            onProgress(0.08f, "Reading app preferences and labels...")
-            val prefs = prefsRepository.getCurrentPreferences()
-
-            onProgress(0.20f, "Collecting starred, archived, blocked, pinned, and muted data...")
-            val senders = database.senderMetaDao().getAllSync()
-            val messages = database.messageMetaDao().getAllSync()
-            val reminders = database.reminderDao().getAllSync()
-            val otpRecords = database.otpRecordDao().getAllSync()
-
-            val exportedSms = if (includeSmsMessages) {
-                if (!DefaultSmsRoleHelper.hasReadSmsPermission(context)) {
-                    emptyList()
-                } else {
-                    onProgress(0.35f, "Reading SMS messages from device...")
-                    smsRepository.exportAllSmsForBackup { processed, total ->
-                        val ratio = if (total > 0) processed.toFloat() / total.toFloat() else 1f
-                        onProgress(0.35f + ratio * 0.35f, "Exporting SMS messages ($processed / $total)...")
-                    }.map { rec ->
-                        SmsMessageBackupDto(
-                            address = rec.address,
-                            body = rec.body,
-                            date = rec.date,
-                            dateSent = rec.dateSent,
-                            read = rec.read,
-                            seen = rec.seen,
-                            type = rec.type,
-                            status = rec.status
-                        )
-                    }
-                }
-            } else {
-                emptyList()
-            }
-
-            onProgress(0.75f, "Packaging single backup file...")
-            val exportedAt = System.currentTimeMillis()
-            val payload = BackupFilePayload(
-                formatMagic = FORMAT_MAGIC,
-                schemaVersion = CURRENT_SCHEMA_VERSION,
-                exportedAt = exportedAt,
-                includesSmsMessages = includeSmsMessages && exportedSms.isNotEmpty(),
-                settings = BackupSettingsDto(
-                    themePalette = prefs.themePalette.name,
-                    themeMode = prefs.themeMode.name,
-                    autoDeleteOtpsEnabled = prefs.autoDeleteOtpsEnabled,
-                    autoMarkReadOnOtpCopy = prefs.autoMarkReadOnOtpCopy,
-                    sensitiveOtpClipboard = prefs.sensitiveOtpClipboard,
-                    senderCategoryOverrides = prefs.senderCategoryOverrides.mapValues { it.value.name }
-                ),
-                senderMeta = senders.map {
-                    SenderMetaBackupDto(
-                        normalizedAddress = it.normalizedAddress,
-                        address = it.address,
-                        displayName = it.displayName,
-                        isPinned = it.isPinned,
-                        pinnedAt = it.pinnedAt,
-                        isArchived = it.isArchived,
-                        isMuted = it.isMuted,
-                        isBlocked = it.isBlocked,
-                        updatedAt = it.updatedAt
-                    )
-                },
-                messageMeta = messages.map {
-                    MessageMetaBackupDto(
-                        smsId = it.smsId,
-                        threadId = it.threadId,
-                        address = it.address,
-                        displayName = it.displayName,
-                        body = it.body,
-                        timestamp = it.timestamp,
-                        isIncoming = it.isIncoming,
-                        isStarred = it.isStarred,
-                        isArchived = it.isArchived,
-                        isDeleted = it.isDeleted,
-                        hasReminder = it.hasReminder,
-                        deletedAt = it.deletedAt,
-                        updatedAt = it.updatedAt
-                    )
-                },
-                reminders = reminders.map {
-                    ReminderBackupDto(
-                        smsId = it.smsId,
-                        threadId = it.threadId,
-                        address = it.address,
-                        displayName = it.displayName,
-                        type = it.type,
-                        title = it.title,
-                        subtitle = it.subtitle,
-                        amountDisplay = it.amountDisplay,
-                        minDueDisplay = it.minDueDisplay,
-                        pnr = it.pnr,
-                        fromLocation = it.fromLocation,
-                        toLocation = it.toLocation,
-                        journeyTimeDisplay = it.journeyTimeDisplay,
-                        dueTimestamp = it.dueTimestamp,
-                        isCompleted = it.isCompleted,
-                        snoozedUntil = it.snoozedUntil,
-                        lastNotifiedAt = it.lastNotifiedAt,
-                        createdAt = it.createdAt
-                    )
-                },
-                otpRecords = otpRecords.map {
-                    OtpRecordBackupDto(
-                        smsId = it.smsId,
-                        threadId = it.threadId,
-                        address = it.address,
-                        displayName = it.displayName,
-                        body = it.body,
-                        otpCode = it.otpCode,
-                        timestamp = it.timestamp,
-                        copiedAt = it.copiedAt
-                    )
-                },
-                smsMessages = exportedSms
-            )
+            val payload = buildBackupPayload(includeSmsMessages, onProgress)
 
             onProgress(0.86f, "Writing backup to chosen location...")
             val encoded = json.encodeToString(payload)
@@ -289,27 +311,64 @@ class BackupRestoreManager(
             }
 
             val summaryParts = buildList {
-                val starred = messages.count { it.isStarred && !it.isDeleted }
-                val archived = senders.count { it.isArchived && !it.isBlocked } +
-                    messages.count { it.isArchived && !it.isDeleted }
-                val blocked = senders.count { it.isBlocked }
+                val starred = payload.messageMeta.count { it.isStarred && !it.isDeleted }
+                val archived = payload.senderMeta.count { it.isArchived && !it.isBlocked } +
+                    payload.messageMeta.count { it.isArchived && !it.isDeleted }
+                val blocked = payload.senderMeta.count { it.isBlocked }
                 if (starred > 0) add("$starred starred")
                 if (archived > 0) add("$archived archived")
                 if (blocked > 0) add("$blocked blocked")
-                if (reminders.isNotEmpty()) add("${reminders.size} reminders")
-                if (exportedSms.isNotEmpty()) add("${exportedSms.size} SMS")
+                if (payload.reminders.isNotEmpty()) add("${payload.reminders.size} reminders")
+                if (payload.smsMessages.isNotEmpty()) add("${payload.smsMessages.size} SMS")
                 if (isEmpty()) add("App settings & metadata")
             }
             val summaryText = summaryParts.joinToString(" · ")
-            prefsRepository.recordBackup(summary = summaryText, timestamp = exportedAt)
+            prefsRepository.recordBackup(summary = summaryText, timestamp = payload.exportedAt)
 
             onProgress(1f, "Backup complete")
-            if (includeSmsMessages && exportedSms.isNotEmpty()) {
-                "Backup saved with ${exportedSms.size} SMS messages and app data."
+            if (includeSmsMessages && payload.smsMessages.isNotEmpty()) {
+                "Backup saved with ${payload.smsMessages.size} SMS messages and app data."
             } else {
                 "Backup saved ($summaryText)."
             }
         }
+    }
+
+    fun validateJson(rawText: String, uriString: String = ""): Result<ValidatedBackupPreview> = runCatching {
+        if (rawText.isBlank()) {
+            throw IllegalArgumentException("The selected backup file is empty.")
+        }
+        val trimmed = rawText.trimStart()
+        if (!trimmed.startsWith("{")) {
+            throw IllegalArgumentException("Invalid file format. Please select a JSON backup exported by Sms Manager.")
+        }
+
+        val payload = try {
+            json.decodeFromString<BackupFilePayload>(rawText)
+        } catch (e: Exception) {
+            throw IllegalArgumentException(
+                "This file is not a valid Sms Manager backup (${e.localizedMessage ?: "malformed JSON"})."
+            )
+        }
+
+        validatePayloadOrThrow(payload)
+
+        ValidatedBackupPreview(
+            uriString = uriString,
+            payload = payload,
+            starredCount = payload.messageMeta.count { it.isStarred && !it.isDeleted },
+            archivedCount = payload.senderMeta.count { it.isArchived && !it.isBlocked } +
+                payload.messageMeta.count { it.isArchived && !it.isDeleted },
+            blockedCount = payload.senderMeta.count { it.isBlocked },
+            pinnedCount = payload.senderMeta.count { it.isPinned },
+            mutedCount = payload.senderMeta.count { it.isMuted && !it.isBlocked },
+            deletedCount = payload.messageMeta.count { it.isDeleted },
+            reminderCount = payload.reminders.size,
+            activeReminderCount = payload.reminders.count { !it.isCompleted },
+            otpRecordCount = payload.otpRecords.size,
+            labelOverrideCount = payload.settings.senderCategoryOverrides.size,
+            smsMessageCount = payload.smsMessages.size
+        )
     }
 
     suspend fun validateFromUri(uri: Uri): Result<ValidatedBackupPreview> = withContext(Dispatchers.IO) {
@@ -329,68 +388,48 @@ class BackupRestoreManager(
                 }
             }
 
-            if (rawText.isBlank()) {
-                throw IllegalArgumentException("The selected backup file is empty.")
-            }
-            if (!rawText.trimStart().startsWith("{")) {
-                throw IllegalArgumentException("Invalid file format. Please select a JSON backup exported by Sms Manager.")
-            }
-
-            val payload = try {
-                json.decodeFromString<BackupFilePayload>(rawText)
-            } catch (e: Exception) {
-                throw IllegalArgumentException("This file is not a valid Sms Manager backup (${e.localizedMessage ?: "malformed JSON"}).")
-            }
-
-            if (payload.formatMagic != FORMAT_MAGIC) {
-                throw IllegalArgumentException("Unrecognized backup signature. Only files exported by Sms Manager can be restored.")
-            }
-            if (payload.schemaVersion !in 1..CURRENT_SCHEMA_VERSION) {
-                throw IllegalArgumentException(
-                    "Backup version ${payload.schemaVersion} is not supported by this version of Sms Manager."
-                )
-            }
-            if (payload.exportedAt <= 0L) {
-                throw IllegalArgumentException("Backup file is missing a valid export timestamp.")
-            }
-
-            ValidatedBackupPreview(
-                uriString = uri.toString(),
-                payload = payload,
-                starredCount = payload.messageMeta.count { it.isStarred && !it.isDeleted },
-                archivedCount = payload.senderMeta.count { it.isArchived && !it.isBlocked } +
-                    payload.messageMeta.count { it.isArchived && !it.isDeleted },
-                blockedCount = payload.senderMeta.count { it.isBlocked },
-                pinnedCount = payload.senderMeta.count { it.isPinned },
-                mutedCount = payload.senderMeta.count { it.isMuted && !it.isBlocked },
-                deletedCount = payload.messageMeta.count { it.isDeleted },
-                reminderCount = payload.reminders.size,
-                activeReminderCount = payload.reminders.count { !it.isCompleted },
-                otpRecordCount = payload.otpRecords.size,
-                labelOverrideCount = payload.settings.senderCategoryOverrides.size,
-                smsMessageCount = payload.smsMessages.size
-            )
+            validateJson(rawText = rawText, uriString = uri.toString()).getOrThrow()
         }
+    }
+
+    suspend fun restoreFromJson(
+        rawText: String,
+        restoreSmsMessages: Boolean = false,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<String> {
+        val preview = validateJson(rawText).getOrElse { return Result.failure(it) }
+        return restoreFromPayload(
+            payload = preview.payload,
+            restoreSmsMessages = restoreSmsMessages,
+            onProgress = onProgress
+        )
     }
 
     suspend fun restoreFromPayload(
         payload: BackupFilePayload,
         restoreSmsMessages: Boolean,
-        onProgress: (Float, String) -> Unit
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            // Always validate payload integrity before touching existing database or preferences
+            validatePayloadOrThrow(payload)
+
             onProgress(0.12f, "Restoring starred, archived, blocked, pinned, and muted records...")
-            val senderEntities = payload.senderMeta.map {
+            val senderEntities = payload.senderMeta.mapNotNull { dto ->
+                val normalized = dto.normalizedAddress.ifBlank {
+                    SmsClassifierEngine.normalizeAddress(dto.address)
+                }
+                if (normalized.isBlank()) return@mapNotNull null
                 SenderMetaEntity(
-                    normalizedAddress = it.normalizedAddress,
-                    address = it.address,
-                    displayName = it.displayName,
-                    isPinned = it.isPinned,
-                    pinnedAt = it.pinnedAt,
-                    isArchived = it.isArchived,
-                    isMuted = it.isMuted,
-                    isBlocked = it.isBlocked,
-                    updatedAt = it.updatedAt
+                    normalizedAddress = normalized,
+                    address = dto.address.ifBlank { normalized },
+                    displayName = dto.displayName.ifBlank { dto.address.ifBlank { normalized } },
+                    isPinned = dto.isPinned,
+                    pinnedAt = dto.pinnedAt,
+                    isArchived = dto.isArchived,
+                    isMuted = dto.isMuted,
+                    isBlocked = dto.isBlocked,
+                    updatedAt = dto.updatedAt
                 )
             }
             val messageEntities = payload.messageMeta.map {
@@ -398,7 +437,7 @@ class BackupRestoreManager(
                     smsId = it.smsId,
                     threadId = it.threadId,
                     address = it.address,
-                    displayName = it.displayName,
+                    displayName = it.displayName.ifBlank { it.address },
                     body = it.body,
                     timestamp = it.timestamp,
                     isIncoming = it.isIncoming,
@@ -410,35 +449,57 @@ class BackupRestoreManager(
                     updatedAt = it.updatedAt
                 )
             }
-            val reminderEntities = payload.reminders.map {
-                ReminderEntity(
-                    id = 0L,
-                    smsId = it.smsId,
-                    threadId = it.threadId,
-                    address = it.address,
-                    displayName = it.displayName,
-                    type = it.type,
-                    title = it.title,
-                    subtitle = it.subtitle,
-                    amountDisplay = it.amountDisplay,
-                    minDueDisplay = it.minDueDisplay,
-                    pnr = it.pnr,
-                    fromLocation = it.fromLocation,
-                    toLocation = it.toLocation,
-                    journeyTimeDisplay = it.journeyTimeDisplay,
-                    dueTimestamp = it.dueTimestamp,
-                    isCompleted = it.isCompleted,
-                    snoozedUntil = it.snoozedUntil,
-                    lastNotifiedAt = it.lastNotifiedAt,
-                    createdAt = it.createdAt
-                )
-            }
+            val reminderEntities = payload.reminders
+                .map {
+                    val normalizedType = ReminderType.fromCode(it.type).code
+                    val key = it.dedupeKey.ifBlank {
+                        ReminderParser.computeDedupeKey(
+                            type = normalizedType,
+                            address = it.address,
+                            dueTimestamp = it.dueTimestamp,
+                            pnr = it.pnr,
+                            amountDisplay = it.amountDisplay
+                        )
+                    }
+                    ReminderEntity(
+                        id = 0L,
+                        smsId = it.smsId,
+                        threadId = it.threadId,
+                        address = it.address,
+                        displayName = it.displayName.ifBlank { it.address },
+                        type = normalizedType,
+                        title = it.title.ifBlank { ReminderType.fromCode(normalizedType).label },
+                        subtitle = it.subtitle,
+                        amountDisplay = it.amountDisplay,
+                        minDueDisplay = it.minDueDisplay,
+                        pnr = it.pnr,
+                        fromLocation = it.fromLocation,
+                        toLocation = it.toLocation,
+                        journeyTimeDisplay = it.journeyTimeDisplay,
+                        dueTimestamp = it.dueTimestamp,
+                        isCompleted = it.isCompleted,
+                        snoozedUntil = it.snoozedUntil,
+                        lastNotifiedAt = it.lastNotifiedAt,
+                        createdAt = it.createdAt,
+                        dedupeKey = key
+                    )
+                }
+                .groupBy { it.dedupeKey }
+                .values
+                .map { group ->
+                    val latest = group.maxBy { it.createdAt }
+                    latest.copy(
+                        isCompleted = group.any { it.isCompleted },
+                        snoozedUntil = group.maxOf { it.snoozedUntil },
+                        lastNotifiedAt = group.maxOf { it.lastNotifiedAt }
+                    )
+                }
             val otpEntities = payload.otpRecords.map {
                 OtpRecordEntity(
                     smsId = it.smsId,
                     threadId = it.threadId,
                     address = it.address,
-                    displayName = it.displayName,
+                    displayName = it.displayName.ifBlank { it.address },
                     body = it.body,
                     otpCode = it.otpCode,
                     timestamp = it.timestamp,
@@ -475,19 +536,21 @@ class BackupRestoreManager(
                 sensitiveOtpClipboard = payload.settings.sensitiveOtpClipboard,
                 senderCategoryOverrides = overrides
             )
-            OtpCleanupScheduler.syncSchedule(context, payload.settings.autoDeleteOtpsEnabled)
+            runCatching {
+                OtpCleanupScheduler.syncSchedule(context, payload.settings.autoDeleteOtpsEnabled)
+            }
 
             onProgress(0.52f, "Rescheduling active reminder alerts...")
-            database.reminderDao().getAllSync()
-                .filter { !it.isCompleted }
-                .forEach { reminder ->
-                    ReminderNotificationScheduler.scheduleForReminder(
-                        context = context,
-                        reminderId = reminder.id,
-                        dueTimestamp = reminder.dueTimestamp,
-                        snoozedUntil = reminder.snoozedUntil
-                    )
-                }
+            runCatching {
+                database.reminderDao().getAllSync()
+                    .filter { !it.isCompleted }
+                    .forEach { reminder ->
+                        ReminderNotificationScheduler.scheduleForReminder(
+                            context = context,
+                            reminder = reminder
+                        )
+                    }
+            }
 
             val smsResultNote = if (restoreSmsMessages && payload.smsMessages.isNotEmpty()) {
                 if (!DefaultSmsRoleHelper.isDefaultSmsApp(context)) {
@@ -521,9 +584,25 @@ class BackupRestoreManager(
         }
     }
 
+    private fun validatePayloadOrThrow(payload: BackupFilePayload) {
+        if (payload.formatMagic != FORMAT_MAGIC) {
+            throw IllegalArgumentException(
+                "Unrecognized backup signature. Only files exported by Sms Manager can be restored."
+            )
+        }
+        if (payload.schemaVersion !in 1..CURRENT_SCHEMA_VERSION) {
+            throw IllegalArgumentException(
+                "Backup version ${payload.schemaVersion} is not supported by this version of Sms Manager."
+            )
+        }
+        if (payload.exportedAt <= 0L) {
+            throw IllegalArgumentException("Backup file is missing a valid export timestamp.")
+        }
+    }
+
     companion object {
         const val FORMAT_MAGIC = "SMS_MANAGER_OFFLINE_BACKUP"
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
         private const val MAX_BACKUP_BYTES = 100L * 1024L * 1024L // 100 MB safety guard
     }
 }

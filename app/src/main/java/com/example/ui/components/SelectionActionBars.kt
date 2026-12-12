@@ -71,6 +71,7 @@ fun SenderSelectionTopBar(
     showPinAction: Boolean = true,
     onClearSelection: () -> Unit,
     onPinToggle: () -> Unit,
+    onMoveTo: () -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit,
     onMuteToggle: () -> Unit,
@@ -136,6 +137,18 @@ fun SenderSelectionTopBar(
                         }
                     }
                     IconButton(
+                        onClick = onMoveTo,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("sender_action_move_to")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DriveFileMove,
+                            contentDescription = "Move to category",
+                            tint = cs.onPrimaryContainer
+                        )
+                    }
+                    IconButton(
                         onClick = onArchive,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -159,18 +172,6 @@ fun SenderSelectionTopBar(
                             tint = cs.error
                         )
                     }
-                    IconButton(
-                        onClick = onSelectAll,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("sender_action_select_all")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SelectAll,
-                            contentDescription = "Select all",
-                            tint = cs.onPrimaryContainer
-                        )
-                    }
                     Box {
                         IconButton(
                             onClick = { overflowExpanded = true },
@@ -188,6 +189,20 @@ fun SenderSelectionTopBar(
                             expanded = overflowExpanded,
                             onDismissRequest = { overflowExpanded = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Select all") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.SelectAll,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onSelectAll()
+                                },
+                                modifier = Modifier.testTag("sender_action_select_all")
+                            )
                             DropdownMenuItem(
                                 text = { Text(if (anyUnread) "Mark as read" else "Mark as unread") },
                                 leadingIcon = {

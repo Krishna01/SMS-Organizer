@@ -160,6 +160,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     try {
                         val dao = com.example.data.local.SmsManagerDatabase.getInstance(appContext).reminderDao()
                         dao.setCompleted(reminderId, true)
+                        com.example.sms.worker.ReminderNotificationScheduler.cancelForReminder(
+                            context = appContext,
+                            reminderId = reminderId
+                        )
+                        SmsNotificationHelper.cancelReminderNotification(appContext, reminderId)
                         withContext(Dispatchers.Main) {
                             Toast.makeText(appContext, "Reminder marked completed", Toast.LENGTH_SHORT).show()
                         }

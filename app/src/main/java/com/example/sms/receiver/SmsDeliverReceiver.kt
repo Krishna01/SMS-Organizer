@@ -79,8 +79,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                             body = fullBody,
                             referenceTimestamp = timestamp
                         )
-                        if (parsed != null && reminderDao.findBySmsId(inserted.messageId) == null) {
-                            val reminderId = reminderDao.upsert(
+                        if (parsed != null) {
+                            val (reminderId, _) = reminderDao.upsertDeduplicated(
                                 com.example.data.local.ReminderEntity(
                                     smsId = inserted.messageId,
                                     threadId = inserted.threadId,
@@ -113,11 +113,13 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                                     updatedAt = System.currentTimeMillis()
                                 )
                             )
-                            com.example.sms.worker.ReminderNotificationScheduler.scheduleForReminder(
-                                context = appContext,
-                                reminderId = reminderId,
-                                dueTimestamp = parsed.dueTimestamp
-                            )
+                            val savedReminder = reminderDao.getById(reminderId)
+                            if (savedReminder != null && !savedReminder.isCompleted) {
+                                com.example.sms.worker.ReminderNotificationScheduler.scheduleForReminder(
+                                    context = appContext,
+                                    reminder = savedReminder
+                                )
+                            }
                         }
                     }
 

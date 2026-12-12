@@ -127,13 +127,23 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setSenderCategoryOverride(normalizedAddress: String, category: SmsCategory?) {
-        if (normalizedAddress.isBlank()) return
+        setSenderCategoryOverrides(listOf(normalizedAddress), category)
+    }
+
+    suspend fun setSenderCategoryOverrides(
+        normalizedAddresses: Collection<String>,
+        category: SmsCategory?
+    ) {
+        val valid = normalizedAddresses.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (valid.isEmpty()) return
         context.smsPrefsDataStore.edit { prefs ->
             val current = decodeOverrides(prefs[Keys.SENDER_OVERRIDES_JSON]).toMutableMap()
-            if (category == null) {
-                current.remove(normalizedAddress)
-            } else {
-                current[normalizedAddress] = category
+            valid.forEach { addr ->
+                if (category == null) {
+                    current.remove(addr)
+                } else {
+                    current[addr] = category
+                }
             }
             val encoded = json.encodeToString(current.mapValues { it.value.name })
             prefs[Keys.SENDER_OVERRIDES_JSON] = encoded

@@ -21,6 +21,7 @@ import com.example.data.local.ReminderEntity
 import com.example.domain.ReminderType
 import com.example.model.ClassificationResult
 import com.example.model.SmsCategory
+import com.example.sms.worker.ReminderNotificationStage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -248,14 +249,25 @@ object SmsNotificationHelper {
     fun showReminderNotification(
         context: Context,
         reminder: ReminderEntity,
-        isOverdue: Boolean
+        stage: ReminderNotificationStage
     ) {
         if (!DefaultSmsRoleHelper.hasNotificationPermission(context)) return
         createNotificationChannels(context)
 
-        val notifId = computeReminderNotificationId(reminder.id)
+        val isOverdueStage = stage == ReminderNotificationStage.OVERDUE
+        val notifId = if (isOverdueStage) {
+            computeOverdueReminderNotificationId(reminder.id)
+        } else {
+            computeReminderNotificationId(reminder.id)
+        }
         val reminderType = ReminderType.fromCode(reminder.type)
-        val dueFormatted = SimpleDateFormat("dd MMM, h:mm a", Locale.getDefault())
+        val isTravel = reminderType == ReminderType.TRAVEL_TRAIN || reminderType == ReminderType.TRAVEL_BUS
+        val datePattern = if (reminderType.isBill || (isTravel && reminder.journeyTimeDisplay.isNullOrBlank())) {
+            "dd MMM"
+        } else {
+            "dd MMM, h:mm a"
+        }
+        val dueFormatted = SimpleDateFormat(datePattern, Locale.getDefault())
             .format(Date(reminder.dueTimestamp))
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -293,8 +305,30 @@ object SmsNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val titlePrefix = if (isOverdue) "Overdue: " else "Upcoming: "
+        val titlePrefix = when (stage) {
+            ReminderNotificationStage.BEFORE_24H -> if (reminderType.isBill) "Due Tomorrow: " else "Tomorrow: "
+            ReminderNotificationStage.DUE_DATE -> when {
+                reminderType.isBill -> "Due Today: "
+                isTravel && !reminder.journeyTimeDisplay.isNullOrBlank() -> "Departing in 3h: "
+                else -> "Today: "
+            }
+            ReminderNotificationStage.OVERDUE -> "Overdue Bill: "
+        }
+
+        val subText = when (stage) {
+            ReminderNotificationStage.BEFORE_24H -> "24h reminder"
+            ReminderNotificationStage.DUE_DATE -> when {
+                reminderType.isBill -> "Due today"
+                isTravel -> "Travel reminder"
+                else -> "Reminder"
+            }
+            ReminderNotificationStage.OVERDUE -> "Overdue · Still unpaid"
+        }
+
         val detailLine = buildString {
+            if (isOverdueStage) {
+                append("Payment overdue · ")
+            }
             if (!reminder.amountDisplay.isNullOrBlank()) {
                 append(reminder.amountDisplay)
                 if (!reminder.minDueDisplay.isNullOrBlank()) {
@@ -315,7 +349,7 @@ object SmsNotificationHelper {
                 append(reminder.pnr)
                 append(" · ")
             }
-            append(dueFormatted)
+            append(if (isOverdueStage) "Was due $dueFormatted" else dueFormatted)
             if (!reminder.journeyTimeDisplay.isNullOrBlank()) {
                 append(" (")
                 append(reminder.journeyTimeDisplay)
@@ -334,7 +368,11 @@ object SmsNotificationHelper {
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(
+                if (isOverdueStage) android.R.drawable.stat_sys_warning
+                else android.R.drawable.ic_lock_idle_alarm
+            )
+            .setSubText(subText)
             .setContentTitle(titlePrefix + reminder.title)
             .setContentText(detailLine)
             .setStyle(NotificationCompat.BigTextStyle().bigText(detailLine))
@@ -360,7 +398,9 @@ object SmsNotificationHelper {
     }
 
     fun cancelReminderNotification(context: Context, reminderId: Long) {
-        NotificationManagerCompat.from(context).cancel(computeReminderNotificationId(reminderId))
+        val manager = NotificationManagerCompat.from(context)
+        manager.cancel(computeReminderNotificationId(reminderId))
+        manager.cancel(computeOverdueReminderNotificationId(reminderId))
     }
 
     fun copyOtpToClipboard(context: Context, otp: String, markSensitive: Boolean = true) {
@@ -377,6 +417,10 @@ object SmsNotificationHelper {
 
     private fun computeReminderNotificationId(reminderId: Long): Int {
         return 500_000 + ((reminderId % 100_000L).toInt().coerceAtLeast(1))
+    }
+
+    private fun computeOverdueReminderNotificationId(reminderId: Long): Int {
+        return 600_000 + ((reminderId % 100_000L).toInt().coerceAtLeast(1))
     }
 
     private fun computeNotificationId(threadId: Long, address: String): Int {

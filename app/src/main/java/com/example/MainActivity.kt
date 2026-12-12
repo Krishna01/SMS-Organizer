@@ -174,6 +174,7 @@ private fun SmsManagerAppContent(
     val activeChat by viewModel.activeChat.collectAsStateWithLifecycle()
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val backupState by viewModel.backupState.collectAsStateWithLifecycle()
+    val pendingManualReminder by viewModel.pendingManualReminder.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -252,13 +253,15 @@ private fun SmsManagerAppContent(
                     viewModel.copyOtp(
                         otp = otp,
                         threadId = thread.threadId,
+                        smsId = thread.latestSmsId,
                         address = thread.address,
                         displayName = thread.displayName,
-                        body = thread.latestSnippet,
+                        body = thread.latestBody.ifBlank { thread.latestSnippet },
                         timestamp = thread.timestamp
                     )
                 },
                 onPinToggleSenders = viewModel::togglePinSenders,
+                onMoveSenders = viewModel::moveSendersToCategory,
                 onArchiveSenders = viewModel::archiveThreads,
                 onSoftDeleteSenders = { threads -> viewModel.softDeleteThreads(threads) },
                 onMuteToggleSenders = viewModel::toggleMuteSenders,
@@ -341,6 +344,9 @@ private fun SmsManagerAppContent(
                 onAddReminderFromMessage = { msg ->
                     viewModel.addReminderFromMessage(msg, activeChat.displayName)
                 },
+                pendingManualReminder = pendingManualReminder,
+                onConfirmManualReminder = viewModel::saveManualReminder,
+                onDismissManualReminder = viewModel::dismissManualReminderDialog,
                 onForwardMessage = { body ->
                     navController.navigate(ComposeRoute(prefillBody = body))
                 },
@@ -367,7 +373,12 @@ private fun SmsManagerAppContent(
                     }
                 },
                 onSetSenderOverride = { cat ->
-                    viewModel.setSenderCategoryOverride(activeChat.normalizedAddress, cat)
+                    val targetNormalized = activeChat.normalizedAddress.ifBlank {
+                        com.example.domain.SmsClassifierEngine.normalizeAddress(
+                            activeChat.address.ifBlank { route.address }
+                        )
+                    }
+                    viewModel.setSenderCategoryOverride(targetNormalized, cat)
                 },
                 onDeleteThread = {
                     viewModel.deleteThread(activeChat.threadId) {

@@ -101,6 +101,7 @@ import com.example.ui.components.DefaultSmsSetupBanner
 import com.example.ui.components.OtpCopyPill
 import com.example.ui.components.PermissionOnboardingView
 import com.example.ui.components.SenderAvatar
+import com.example.ui.components.SenderCategoryOverrideDialog
 import com.example.ui.components.SenderSelectionTopBar
 import com.example.ui.components.TransactionBadgesRow
 import com.example.ui.components.formatRelativeTimestamp
@@ -120,6 +121,7 @@ fun InboxScreen(
     onOpenThread: (ConversationThread) -> Unit,
     onCopyOtp: (String, ConversationThread) -> Unit,
     onPinToggleSenders: (List<ConversationThread>) -> Unit,
+    onMoveSenders: (List<ConversationThread>, SmsCategory?) -> Unit,
     onArchiveSenders: (List<ConversationThread>) -> Unit,
     onSoftDeleteSenders: (List<ConversationThread>) -> Unit,
     onMuteToggleSenders: (List<ConversationThread>) -> Unit,
@@ -143,6 +145,7 @@ fun InboxScreen(
     val haptic = LocalHapticFeedback.current
     var selectedThreadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var pendingBlockThreads by remember { mutableStateOf<List<ConversationThread>>(emptyList()) }
+    var pendingMoveThreads by remember { mutableStateOf<List<ConversationThread>>(emptyList()) }
     val isSelectionMode = selectedThreadIds.isNotEmpty()
 
     BackHandler(enabled = isSelectionMode) {
@@ -258,6 +261,10 @@ fun InboxScreen(
                             onClearSelection = { selectedThreadIds = emptySet() },
                             onPinToggle = {
                                 onPinToggleSenders(pinnableSelection)
+                                selectedThreadIds = emptySet()
+                            },
+                            onMoveTo = {
+                                pendingMoveThreads = selectedThreads
                                 selectedThreadIds = emptySet()
                             },
                             onArchive = {
@@ -465,6 +472,35 @@ fun InboxScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (pendingMoveThreads.isNotEmpty()) {
+        val count = pendingMoveThreads.size
+        val single = pendingMoveThreads.singleOrNull()
+        val distinctCategories = pendingMoveThreads.map { it.category }.distinct()
+        val sharedCategory = distinctCategories.singleOrNull()
+        SenderCategoryOverrideDialog(
+            senderDisplayName = single?.displayName.orEmpty(),
+            currentCategory = sharedCategory,
+            isManualOverride = pendingMoveThreads.any { it.isManualOverride },
+            titleOverride = if (single != null) "Move \"${single.displayName}\"" else "Move $count senders",
+            subtitleOverride = if (single != null) {
+                "Choose which tab future and existing messages from this sender appear in:"
+            } else {
+                "Choose which tab future and existing messages from these $count senders appear in:"
+            },
+            onSelectCategory = { cat ->
+                val targets = pendingMoveThreads
+                pendingMoveThreads = emptyList()
+                onMoveSenders(targets, cat)
+            },
+            onResetAuto = {
+                val targets = pendingMoveThreads
+                pendingMoveThreads = emptyList()
+                onMoveSenders(targets, null)
+            },
+            onDismiss = { pendingMoveThreads = emptyList() }
         )
     }
 }

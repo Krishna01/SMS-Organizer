@@ -8,13 +8,187 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.data.local.ReminderEntity
 import com.example.data.local.SmsManagerDatabase
+import com.example.domain.ReminderType
 import com.example.sms.notification.SmsNotificationHelper
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
+enum class ReminderNotificationStage {
+    BEFORE_24H,
+    DUE_DATE,
+    OVERDUE
+}
+
+data class ReminderNotificationSchedule(
+    val before24hAt: Long,
+    val dueDateAt: Long,
+    val overdueAt: Long?
+)
+
 /**
- * Local, offline WorkManager worker that checks upcoming and overdue bill/travel
- * reminders and posts local due-date notifications with Snooze and Mark Paid/Done actions.
+ * Pure-Kotlin, deterministic schedule calculator for reminder notifications:
+ * - Bills: 24h before 9 AM due date, 9 AM on due date, and once as Overdue at 9 AM the day after if unpaid.
+ * - Travel (known journey time): 24h before journey time and 3h before journey time.
+ * - Travel (unknown journey time): 24h before 8 AM travel day and 8 AM on travel day.
+ * - Manual: 24h before chosen due timestamp and at chosen due timestamp.
+ *
+ * Per-stage non-repetition uses ReminderEntity.lastNotifiedAt without extra schema columns
+ * because stage trigger timestamps are strictly increasing (before24hAt < dueDateAt < overdueAt).
+ */
+object ReminderNotificationScheduleCalculator {
+
+    private val ONE_DAY_MS = TimeUnit.HOURS.toMillis(24L)
+    private val THREE_HOURS_MS = TimeUnit.HOURS.toMillis(3L)
+    private val MAX_NON_BILL_GRACE_MS = TimeUnit.HOURS.toMillis(24L)
+    private val MAX_OVERDUE_WINDOW_MS = TimeUnit.DAYS.toMillis(7L)
+
+    fun computeSchedule(
+        reminder: ReminderEntity,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): ReminderNotificationSchedule {
+        val reminderType = ReminderType.fromCode(reminder.type)
+        val isTravel = reminderType == ReminderType.TRAVEL_TRAIN || reminderType == ReminderType.TRAVEL_BUS
+
+        return when {
+            reminderType.isBill -> {
+                val dueDate9Am = atLocalTimeOnDay(
+                    timestamp = reminder.dueTimestamp,
+                    dayOffset = 0,
+                    hourOfDay = 9,
+                    minute = 0,
+                    timeZone = timeZone
+                )
+                val overdue9Am = atLocalTimeOnDay(
+                    timestamp = reminder.dueTimestamp,
+                    dayOffset = 1,
+                    hourOfDay = 9,
+                    minute = 0,
+                    timeZone = timeZone
+                )
+                ReminderNotificationSchedule(
+                    before24hAt = dueDate9Am - ONE_DAY_MS,
+                    dueDateAt = dueDate9Am,
+                    overdueAt = overdue9Am
+                )
+            }
+
+            isTravel && !reminder.journeyTimeDisplay.isNullOrBlank() -> {
+                ReminderNotificationSchedule(
+                    before24hAt = reminder.dueTimestamp - ONE_DAY_MS,
+                    dueDateAt = reminder.dueTimestamp - THREE_HOURS_MS,
+                    overdueAt = null
+                )
+            }
+
+            isTravel -> {
+                val travelDay8Am = atLocalTimeOnDay(
+                    timestamp = reminder.dueTimestamp,
+                    dayOffset = 0,
+                    hourOfDay = 8,
+                    minute = 0,
+                    timeZone = timeZone
+                )
+                ReminderNotificationSchedule(
+                    before24hAt = travelDay8Am - ONE_DAY_MS,
+                    dueDateAt = travelDay8Am,
+                    overdueAt = null
+                )
+            }
+
+            else -> {
+                ReminderNotificationSchedule(
+                    before24hAt = reminder.dueTimestamp - ONE_DAY_MS,
+                    dueDateAt = reminder.dueTimestamp,
+                    overdueAt = null
+                )
+            }
+        }
+    }
+
+    /**
+     * Returns the notification stage that should fire right now at [now], or null if
+     * completed, snoozed, outside alert windows, or already notified for this stage.
+     */
+    fun evaluateDueStage(
+        reminder: ReminderEntity,
+        now: Long,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): ReminderNotificationStage? {
+        if (reminder.isCompleted) return null
+        if (reminder.snoozedUntil > now) return null
+
+        val schedule = computeSchedule(reminder, timeZone)
+        val (stage, triggerAt) = when {
+            schedule.overdueAt != null && now >= schedule.overdueAt -> {
+                if (now > schedule.overdueAt + MAX_OVERDUE_WINDOW_MS) return null
+                ReminderNotificationStage.OVERDUE to schedule.overdueAt
+            }
+
+            now >= schedule.dueDateAt -> {
+                if (schedule.overdueAt == null && now > schedule.dueDateAt + MAX_NON_BILL_GRACE_MS) {
+                    return null
+                }
+                ReminderNotificationStage.DUE_DATE to schedule.dueDateAt
+            }
+
+            now >= schedule.before24hAt -> {
+                ReminderNotificationStage.BEFORE_24H to schedule.before24hAt
+            }
+
+            else -> return null
+        }
+
+        val alreadyNotifiedForStage =
+            reminder.lastNotifiedAt >= triggerAt && reminder.lastNotifiedAt >= reminder.snoozedUntil
+        if (alreadyNotifiedForStage) return null
+
+        return stage
+    }
+
+    /**
+     * Computes the next timestamp when WorkManager should wake up for [reminder], or null
+     * if completed or no future notification stages remain.
+     */
+    fun nextTriggerAt(
+        reminder: ReminderEntity,
+        now: Long,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long? {
+        if (reminder.isCompleted) return null
+        if (reminder.snoozedUntil > now) return reminder.snoozedUntil
+        if (evaluateDueStage(reminder, now, timeZone) != null) return now + 5_000L
+
+        val schedule = computeSchedule(reminder, timeZone)
+        return listOfNotNull(schedule.before24hAt, schedule.dueDateAt, schedule.overdueAt)
+            .firstOrNull { triggerAt -> triggerAt > now && reminder.lastNotifiedAt < triggerAt }
+    }
+
+    private fun atLocalTimeOnDay(
+        timestamp: Long,
+        dayOffset: Int,
+        hourOfDay: Int,
+        minute: Int,
+        timeZone: TimeZone
+    ): Long {
+        return Calendar.getInstance(timeZone).apply {
+            timeInMillis = timestamp
+            if (dayOffset != 0) {
+                add(Calendar.DAY_OF_YEAR, dayOffset)
+            }
+            set(Calendar.HOUR_OF_DAY, hourOfDay)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+}
+
+/**
+ * Local, offline WorkManager worker that checks upcoming, due-date, and overdue bill/travel
+ * reminders and posts stage-aware local notifications with Snooze and Mark Paid/Done actions.
  */
 class ReminderNotificationWorker(
     appContext: Context,
@@ -25,26 +199,31 @@ class ReminderNotificationWorker(
         val db = SmsManagerDatabase.getInstance(applicationContext)
         val reminderDao = db.reminderDao()
         val now = System.currentTimeMillis()
-        val lookaheadWindowMs = TimeUnit.HOURS.toMillis(24L)
-        val maxOverdueWindowMs = TimeUnit.DAYS.toMillis(7L)
 
         val activeReminders = reminderDao.getAllSync().filter { !it.isCompleted }
         for (reminder in activeReminders) {
-            if (reminder.snoozedUntil > now) continue
-
-            val timeUntilDue = reminder.dueTimestamp - now
-            val isWithinAlertWindow = timeUntilDue <= lookaheadWindowMs && timeUntilDue >= -maxOverdueWindowMs
-            if (!isWithinAlertWindow) continue
-
-            val alreadyNotified = reminder.lastNotifiedAt > 0L && reminder.lastNotifiedAt >= reminder.snoozedUntil
-            if (alreadyNotified) continue
-
-            SmsNotificationHelper.showReminderNotification(
-                context = applicationContext,
+            val stage = ReminderNotificationScheduleCalculator.evaluateDueStage(
                 reminder = reminder,
-                isOverdue = timeUntilDue < 0L
+                now = now
             )
-            reminderDao.setLastNotifiedAt(reminder.id, now)
+            if (stage != null) {
+                SmsNotificationHelper.showReminderNotification(
+                    context = applicationContext,
+                    reminder = reminder,
+                    stage = stage
+                )
+                reminderDao.setLastNotifiedAt(reminder.id, now)
+                ReminderNotificationScheduler.scheduleForReminder(
+                    context = applicationContext,
+                    reminder = reminder.copy(lastNotifiedAt = now)
+                )
+            } else if (reminder.snoozedUntil in 1L..now) {
+                // Snooze expired before the next stage window opened; schedule the upcoming stage.
+                ReminderNotificationScheduler.scheduleForReminder(
+                    context = applicationContext,
+                    reminder = reminder
+                )
+            }
         }
         return Result.success()
     }
@@ -79,16 +258,25 @@ object ReminderNotificationScheduler {
         )
     }
 
-    fun scheduleForReminder(context: Context, reminderId: Long, dueTimestamp: Long, snoozedUntil: Long = 0L) {
-        val now = System.currentTimeMillis()
-        val targetTrigger = when {
-            snoozedUntil > now -> snoozedUntil
-            else -> (dueTimestamp - TimeUnit.HOURS.toMillis(24L)).coerceAtLeast(now + 5_000L)
+    fun scheduleForReminder(context: Context, reminder: ReminderEntity) {
+        if (reminder.isCompleted) {
+            cancelForReminder(context, reminder.id)
+            return
         }
+        val now = System.currentTimeMillis()
+        val targetTrigger = ReminderNotificationScheduleCalculator.nextTriggerAt(
+            reminder = reminder,
+            now = now
+        ) ?: return
         val delay = (targetTrigger - now).coerceAtLeast(0L)
         // Schedule only if within 30 days so WorkManager stays lightweight
         if (delay <= TimeUnit.DAYS.toMillis(30L)) {
-            scheduleCheckAfterDelay(context, uniqueKey = reminderId.toString(), delayMillis = delay)
+            scheduleCheckAfterDelay(context, uniqueKey = reminder.id.toString(), delayMillis = delay)
         }
+    }
+
+    fun cancelForReminder(context: Context, reminderId: Long) {
+        WorkManager.getInstance(context.applicationContext)
+            .cancelUniqueWork(ONE_TIME_WORK_PREFIX + reminderId.toString())
     }
 }

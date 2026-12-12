@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.domain.ReminderParser
 
 @Database(
     entities = [
@@ -14,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MessageMetaEntity::class,
         ReminderEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class SmsManagerDatabase : RoomDatabase() {
@@ -98,6 +99,62 @@ abstract class SmsManagerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `dedupeKey` TEXT NOT NULL DEFAULT ''")
+
+                // Deduplicate existing rows before creating the unique index,
+                // prioritizing completed rows and then newest entries.
+                val seenKeys = HashSet<String>()
+                val duplicateIds = mutableListOf<Long>()
+                val survivingKeys = mutableListOf<Pair<Long, String>>()
+
+                db.query(
+                    """
+                    SELECT `id`, `type`, `address`, `dueTimestamp`, `pnr`, `amountDisplay`
+                    FROM `reminders`
+                    ORDER BY `isCompleted` DESC, `createdAt` DESC, `id` DESC
+                    """.trimIndent()
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(0)
+                        val type = cursor.getString(1).orEmpty()
+                        val address = cursor.getString(2).orEmpty()
+                        val dueTimestamp = cursor.getLong(3)
+                        val pnr = if (cursor.isNull(4)) null else cursor.getString(4)
+                        val amountDisplay = if (cursor.isNull(5)) null else cursor.getString(5)
+
+                        val key = ReminderParser.computeDedupeKey(
+                            type = type,
+                            address = address,
+                            dueTimestamp = dueTimestamp,
+                            pnr = pnr,
+                            amountDisplay = amountDisplay
+                        )
+                        if (seenKeys.add(key)) {
+                            survivingKeys += id to key
+                        } else {
+                            duplicateIds += id
+                        }
+                    }
+                }
+
+                duplicateIds.forEach { dupId ->
+                    db.execSQL("DELETE FROM `reminders` WHERE `id` = ?", arrayOf<Any>(dupId))
+                }
+                survivingKeys.forEach { (id, key) ->
+                    db.execSQL(
+                        "UPDATE `reminders` SET `dedupeKey` = ? WHERE `id` = ?",
+                        arrayOf<Any>(key, id)
+                    )
+                }
+
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_reminders_dedupeKey` ON `reminders` (`dedupeKey`)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: SmsManagerDatabase? = null
 
@@ -108,7 +165,7 @@ abstract class SmsManagerDatabase : RoomDatabase() {
                     SmsManagerDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

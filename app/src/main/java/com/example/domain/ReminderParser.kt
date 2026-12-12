@@ -2,7 +2,6 @@ package com.example.domain
 
 import java.util.Calendar
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 enum class ReminderType(val code: String, val isBill: Boolean, val label: String) {
     TRAVEL_TRAIN("TRAVEL_TRAIN", isBill = false, label = "Train Ticket"),
@@ -45,7 +44,7 @@ object ReminderParser {
 
     // Reject OTPs and obvious promotional spam before extracting reminders
     private val promoNoiseRegex = Regex(
-        """\b(pre[\s-]?approved|apply\s+now|instant\s+loan|upgrade\s+your\s+card|get\s+a\s+free|lifetime\s+free|cashback\s+offer|flat\s+\d+%\s+off|mega\s+sale)\b""",
+        """\b(pre[\s-]?approved|apply\s+now|instant\s+loan|upgrade\s+(?:your\s+card|to\b)|get\s+a\s+free|lifetime\s+free|cashback\s+offer|flat\s+\d+%\s+off|up\s*to\s+\d+%\s+off|(?:get|save)\s+\d+%\s+off|\d+%\s+(?:off|cashback)|mega\s+sale|flash\s+sale|offers?\s+(?:due|ending|expir\w*|valid|closing)\s*(?:soon|on|till|until|by)?|(?:special|festive|exclusive|limited[\s-]?time|exciting|bumper|diwali)\s+(?:\w+\s+)?offers?|(?:using|use|apply)\s+(?:promo\s*)?code\b|hurry\b|t\s*&\s*c\s+apply|book\s+.*save\s+(?:Rs\.?|INR|₹))\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -66,7 +65,7 @@ object ReminderParser {
 
     // Travel detection & extraction
     private val trainSignalRegex = Regex(
-        """\b(irctc|train\s*(?:no\.?|#)?\s*\d{4,5}|indian\s+railways?|coach\s+[a-z0-9]{1,4}|berth|rac\b|wl/\d+|cnf/[a-z0-9]+|pnr\s*[:#-]?\s*\d{10})\b""",
+        """\b(irctc|(?:train|trn)\s*(?:no\.?|#)?\s*[:#-]?\s*\d{4,5}|indian\s+railways?|coach\s*[:#-]?\s*[a-z0-9]{1,4}|berth|rac\b|wl/\d+|cnf/[a-z0-9]+|pnr\s*[:#-]?\s*\d{10})\b""",
         RegexOption.IGNORE_CASE
     )
     private val busSignalRegex = Regex(
@@ -74,11 +73,11 @@ object ReminderParser {
         RegexOption.IGNORE_CASE
     )
     private val pnrRegex = Regex(
-        """\b(?:pnr|ticket\s*(?:no\.?|id)|booking\s*(?:id|ref|no\.?))\s*(?:no\.?)?\s*[:#-]?\s*((?=[A-Z0-9]*\d)[A-Z0-9]{6,14})\b""",
+        """\b(?:pnr|tin|ticket\s*(?:no\.?|id)|booking\s*(?:id|ref|no\.?))\s*(?:no\.?)?\s*[:#-]?\s*((?=[A-Z0-9]*\d)[A-Z0-9]{6,14})\b""",
         RegexOption.IGNORE_CASE
     )
     private val trainNumberRegex = Regex(
-        """\btrain\s*(?:no\.?|#)?\s*[:#-]?\s*(\d{4,5})\b""",
+        """\b(?:train|trn)\s*(?:no\.?|#)?\s*[:#-]?\s*(\d{4,5})\b""",
         RegexOption.IGNORE_CASE
     )
     private val fromToLabeledRegex = Regex(
@@ -89,16 +88,16 @@ object ReminderParser {
         """\b([A-Z]{2,5})\s*(?:to|->|→|-)\s*([A-Z]{2,5})\b"""
     )
     private val cityRouteRegex = Regex(
-        """\b(?:journey|trip|bus|train|ticket|travel|route)\s*(?:for|from|:)?\s*([A-Z][a-z]{2,18})\s*(?:to|->|→|-)\s*([A-Z][a-z]{2,18})\b"""
+        """\b(?:[Jj]ourney|[Tt]rip|[Bb]us|[Tt]rain|[Tt]icket|[Tt]ravel|[Rr]oute)\s*(?:for|from|:)?\s*([A-Z][a-z]{2,18})\s*(?:to|->|→|-)\s*([A-Z][a-z]{2,18})\b"""
     )
 
     // Bill category signals
     private val creditCardSignalRegex = Regex(
-        """\b(credit\s+card|cc\s+ending|cc\s+xx|card\s+ending|statement\s+for\s+.*card|sbicard|hdfc\s+card|icici\s+card|axis\s+card|min(?:imum)?\.?\s*(?:amt\.?|amount)?\s*due|total\s+(?:amt\.?|amount)?\s*due)\b""",
+        """\b(credit\s+card|cc\s+ending|cc\s+xx|card\s+ending|statement\s+for\s+.*card|sbicard|sbi\s+card|hdfc\s+card|icici\s+card|axis\s+card|kotak\s+card|min(?:imum)?\.?\s*(?:amt\.?|amount)?\s*due|total\s+(?:amt\.?|amount)?\s*due)\b""",
         RegexOption.IGNORE_CASE
     )
     private val electricitySignalRegex = Regex(
-        """\b(electricity|electric\s+bill|power\s+bill|bescom|msedcl|mahavitaran|tata\s+power|adani\s+electricity|bses|cesc|tangedco|tsspdcl|tsnpdcl|uppcl|dhbvn|uhbvn|pspcl|kseb|wbsedcl|torrent\s+power|dgvcl|mgvcl|pgvcl|ugvcl)\b""",
+        """\b(electricity|electric\s+bill|power\s+bill|bescom|mescom|hescom|gescom|cescom|msedcl|mahavitaran|tata\s+power|adani\s+electricity|bses|cesc|tangedco|tsspdcl|tsnpdcl|tgspdcl|tgnpdcl|apspdcl|apepdcl|apcpdcl|uppcl|dhbvn|uhbvn|pspcl|kseb|wbsedcl|torrent\s+power|dgvcl|mgvcl|pgvcl|ugvcl)\b""",
         RegexOption.IGNORE_CASE
     )
     private val waterSignalRegex = Regex(
@@ -106,7 +105,7 @@ object ReminderParser {
         RegexOption.IGNORE_CASE
     )
     private val gasSignalRegex = Regex(
-        """\b(gas\s+bill|piped\s+gas|png\s+bill|igl\b|mgl\b|mahanagar\s+gas|indraprastha\s+gas|adani\s+total\s+gas|gujarat\s+gas|indane|hp\s+gas|bharat\s+gas)\b""",
+        """\b(gas\s+bill|piped\s+gas|png\s+bill|lpg\s+(?:cylinder|refill|gas|bill)|igl\b|mgl\b|mahanagar\s+gas|indraprastha\s+gas|adani\s+total\s+gas|gujarat\s+gas|indane|hp\s+gas|bharat\s+gas)\b""",
         RegexOption.IGNORE_CASE
     )
     private val broadbandSignalRegex = Regex(
@@ -126,7 +125,15 @@ object ReminderParser {
         RegexOption.IGNORE_CASE
     )
     private val billAlreadyPaidRegex = Regex(
-        """\b(thank\s+you\s+for\s+(?:your\s+)?payment|payment\s+(?:of\s+.*)?received|bill\s+(?:has\s+been\s+)?paid\s+successfully|we\s+have\s+received\s+your\s+payment|successfully\s+recharged)\b""",
+        """\b(thank\s+you\s+for\s+(?:your\s+)?payment|payment\s+(?:of\s+[^\n;]{0,50}?)?(?:has\s+been\s+)?(?:received|credited|processed|completed|successful)|bill\s+(?:has\s+been\s+)?paid(?:\s+successfully)?|we\s+have\s+received\s+(?:your\s+)?(?:payment|(?:Rs\.?|INR|₹))|successfully\s+(?:recharged|paid|debited|processed)|recharge\s+(?:of\s+[^\n;]{0,35}?)?(?:is\s+|was\s+)?successful|credited\s+to\s+your\s+[^\n;]{0,40}?(?:card|account|dth|broadband)|auto[\s-]?debit\s+of\s+[^\n;]{0,45}?\b(?:successful|completed|processed))\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val balanceAlertRegex = Regex(
+        """\b(avl\.?\s*bal|available\s+balance|account\s+balance\s+is|clear\s+balance|closing\s+balance|current\s+balance|available\s+(?:credit\s+)?limit|avl\.?\s*limit|data\s+balance\s+is|spent\s+on\s+(?:your\s+)?(?:credit\s+)?card)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val gasRefillDeliveryRegex = Regex(
+        """\b(refill|cylinder)\b.*\b(scheduled|delivery|deliver(?:ed|y)?\s+on|booking)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -146,8 +153,13 @@ object ReminderParser {
         "dec" to Calendar.DECEMBER, "december" to Calendar.DECEMBER
     )
 
-    private val dueLabeledDatePrefix =
-        """(?:due\s*(?:date|on|by)|pay\s*(?:on\s+or\s+)?(?:before|by)|last\s+date|by|on|doj|date\s+of\s+journey|journey\s+date|dep(?:arture)?\s*(?:date|on)?|expires?\s+on|valid\s+(?:till|until))\s*[:#-]?\s*"""
+    // Tier 1: Explicit due-date / journey-date prefixes (always preferred over generic "on <statementDate>")
+    private val strongLabeledDatePrefix =
+        """(?:payment\s+due\s*(?:date|on|by)|due\s*(?:date|on|by)|pay\s*(?:on\s+or\s+)?(?:before|by)|last\s+date(?:\s+(?:to\s+pay|for\s+payment))?|doj|date\s+of\s+journey|journey\s+date|dep(?:arture)?\s*(?:date|on)?|expires?\s+on|valid\s+(?:till|until)|delivery\s+on)\s*(?:is\b\s*)?[:#-]?\s*"""
+
+    // Tier 2: Generic preposition prefixes used when no explicit due label is present
+    private val softLabeledDatePrefix =
+        """\b(?:by|on)\s*[:#-]?\s*"""
 
     // dd-MMM-yyyy, dd MMM yyyy, dd-MMM-yy, dd MMM
     private val alphaDatePattern =
@@ -161,9 +173,13 @@ object ReminderParser {
     private val isoDatePattern =
         """\b(20\d{2})-(\d{1,2})-(\d{1,2})\b"""
 
-    private val labeledAlphaDateRegex = Regex(dueLabeledDatePrefix + alphaDatePattern, RegexOption.IGNORE_CASE)
-    private val labeledNumericDateRegex = Regex(dueLabeledDatePrefix + numericIndianDatePattern, RegexOption.IGNORE_CASE)
-    private val labeledIsoDateRegex = Regex(dueLabeledDatePrefix + isoDatePattern, RegexOption.IGNORE_CASE)
+    private val strongAlphaDateRegex = Regex(strongLabeledDatePrefix + alphaDatePattern, RegexOption.IGNORE_CASE)
+    private val strongNumericDateRegex = Regex(strongLabeledDatePrefix + numericIndianDatePattern, RegexOption.IGNORE_CASE)
+    private val strongIsoDateRegex = Regex(strongLabeledDatePrefix + isoDatePattern, RegexOption.IGNORE_CASE)
+
+    private val softAlphaDateRegex = Regex(softLabeledDatePrefix + alphaDatePattern, RegexOption.IGNORE_CASE)
+    private val softNumericDateRegex = Regex(softLabeledDatePrefix + numericIndianDatePattern, RegexOption.IGNORE_CASE)
+    private val softIsoDateRegex = Regex(softLabeledDatePrefix + isoDatePattern, RegexOption.IGNORE_CASE)
 
     private val anyAlphaDateRegex = Regex(alphaDatePattern, RegexOption.IGNORE_CASE)
     private val anyNumericDateRegex = Regex(numericIndianDatePattern)
@@ -214,15 +230,18 @@ object ReminderParser {
             )
         }
 
-        // Ignore "thank you for payment" confirmations for bills
+        // Ignore "thank you for payment" / payment received confirmations
         if (billAlreadyPaidRegex.containsMatchIn(text)) return null
+
+        // Ignore pure bank/card/DTH balance or card-spend alerts unless they also carry an explicit bill-due cue
+        val hasExplicitBillDueCue = billDueCueRegex.containsMatchIn(text) ||
+            totalDueRegex.containsMatchIn(text) ||
+            minDueRegex.containsMatchIn(text)
+        if (balanceAlertRegex.containsMatchIn(text) && !hasExplicitBillDueCue) return null
 
         // 2. Credit card bill due
         if (creditCardSignalRegex.containsMatchIn(senderContext)) {
-            val hasDueContext = billDueCueRegex.containsMatchIn(text) ||
-                totalDueRegex.containsMatchIn(text) ||
-                minDueRegex.containsMatchIn(text)
-            if (hasDueContext) {
+            if (hasExplicitBillDueCue) {
                 return parseCreditCardBill(
                     address = address,
                     displayName = displayName,
@@ -238,7 +257,8 @@ object ReminderParser {
             val hasBillSignal = billDueCueRegex.containsMatchIn(text) ||
                 text.contains("bill", ignoreCase = true) ||
                 text.contains("recharge", ignoreCase = true) ||
-                text.contains("due", ignoreCase = true)
+                text.contains("due", ignoreCase = true) ||
+                (utilityType == ReminderType.BILL_GAS && gasRefillDeliveryRegex.containsMatchIn(text))
             if (hasBillSignal) {
                 return parseUtilityBill(
                     type = utilityType,
@@ -251,37 +271,6 @@ object ReminderParser {
         }
 
         return null
-    }
-
-    /**
-     * Used when the user explicitly selects "Add reminder" on any message.
-     * Uses full structured parsing first, falling back to a smart manual reminder extracting any date/amount.
-     */
-    fun parseOrManualFallback(
-        address: String,
-        displayName: String,
-        body: String,
-        referenceTimestamp: Long = System.currentTimeMillis()
-    ): ParsedReminder {
-        parse(address, displayName, body, referenceTimestamp)?.let { return it }
-
-        val dateParts = extractDate(body, referenceTimestamp)
-        val timeParts = extractTime(body)
-        val dueTimestamp = if (dateParts != null) {
-            buildTimestamp(dateParts, timeParts?.hour24 ?: 9, timeParts?.minute ?: 0)
-        } else {
-            referenceTimestamp + TimeUnit.DAYS.toMillis(1L)
-        }
-        val amount = extractFirstAmount(body)
-        val senderLabel = displayName.ifBlank { address }
-        return ParsedReminder(
-            type = ReminderType.MANUAL,
-            title = "Reminder · $senderLabel",
-            subtitle = body.replace('\n', ' ').trim().take(120),
-            amountDisplay = amount,
-            journeyTimeDisplay = timeParts?.display,
-            dueTimestamp = dueTimestamp
-        )
     }
 
     private fun parseTravelTicket(
@@ -455,13 +444,21 @@ object ReminderParser {
         return when (type) {
             ReminderType.BILL_ELECTRICITY -> when {
                 "BESCOM" in combined -> "BESCOM"
+                "MESCOM" in combined -> "MESCOM"
+                "HESCOM" in combined -> "HESCOM"
+                "GESCOM" in combined -> "GESCOM"
+                "CESCOM" in combined -> "CESCOM"
                 "MSEDCL" in combined || "MAHAVITARAN" in combined -> "MSEDCL"
                 "TATA POWER" in combined -> "Tata Power"
                 "ADANI" in combined -> "Adani"
                 "BSES" in combined -> "BSES"
                 "TANGEDCO" in combined -> "TANGEDCO"
                 "CESC" in combined -> "CESC"
-                "TSSPDCL" in combined -> "TSSPDCL"
+                "TSSPDCL" in combined || "TGSPDCL" in combined -> "TSSPDCL"
+                "TSNPDCL" in combined || "TGNPDCL" in combined -> "TSNPDCL"
+                "APSPDCL" in combined -> "APSPDCL"
+                "APEPDCL" in combined -> "APEPDCL"
+                "APCPDCL" in combined -> "APCPDCL"
                 "KSEB" in combined -> "KSEB"
                 "TORRENT" in combined -> "Torrent Power"
                 else -> null
@@ -532,7 +529,7 @@ object ReminderParser {
         return null to null
     }
 
-    private fun extractFirstAmount(body: String): String? {
+    fun extractFirstAmount(body: String): String? {
         val match = amountRegex.find(body) ?: return null
         val number = match.groupValues[1].ifBlank { match.groupValues[2] }
         return if (number.isNotBlank()) formatRupees(number) else null
@@ -546,18 +543,29 @@ object ReminderParser {
         val refCal = Calendar.getInstance().apply { timeInMillis = referenceTimestamp }
         val refYear = refCal.get(Calendar.YEAR)
 
-        // 1. Prefer explicitly labeled due/journey dates
-        labeledAlphaDateRegex.find(body)?.let { m ->
+        // 1. Prefer explicitly labeled due/journey dates (e.g., "Due Date:", "Pay by", "DOJ:", "Expires on")
+        strongAlphaDateRegex.find(body)?.let { m ->
             parseAlphaDateMatch(m.groupValues[1], m.groupValues[2], m.groupValues[3], refCal)?.let { return it }
         }
-        labeledNumericDateRegex.find(body)?.let { m ->
+        strongNumericDateRegex.find(body)?.let { m ->
             parseIndianNumericDate(m.groupValues[1], m.groupValues[2], m.groupValues[3])?.let { return it }
         }
-        labeledIsoDateRegex.find(body)?.let { m ->
+        strongIsoDateRegex.find(body)?.let { m ->
             parseIsoDate(m.groupValues[1], m.groupValues[2], m.groupValues[3])?.let { return it }
         }
 
-        // 2. Fallback to any valid date in the message
+        // 2. Next prefer generic "on <date>" / "by <date>" labels
+        softAlphaDateRegex.find(body)?.let { m ->
+            parseAlphaDateMatch(m.groupValues[1], m.groupValues[2], m.groupValues[3], refCal)?.let { return it }
+        }
+        softNumericDateRegex.find(body)?.let { m ->
+            parseIndianNumericDate(m.groupValues[1], m.groupValues[2], m.groupValues[3])?.let { return it }
+        }
+        softIsoDateRegex.find(body)?.let { m ->
+            parseIsoDate(m.groupValues[1], m.groupValues[2], m.groupValues[3])?.let { return it }
+        }
+
+        // 3. Fallback to any valid date in the message
         anyAlphaDateRegex.find(body)?.let { m ->
             parseAlphaDateMatch(m.groupValues[1], m.groupValues[2], m.groupValues[3], refCal)?.let { return it }
         }
@@ -670,5 +678,68 @@ object ReminderParser {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
+    }
+
+    /**
+     * Computes a deterministic deduplication key for reminders:
+     * 1. When a PNR is present: "PNR:<UPPERCASE_ALPHANUMERIC_PNR>"
+     * 2. Otherwise: "<TYPE>|<NORMALIZED_SENDER>|<YYYY-MM-DD>" (+ "|<NORMALIZED_AMOUNT>" when present)
+     */
+    fun computeDedupeKey(
+        type: String,
+        address: String,
+        dueTimestamp: Long,
+        pnr: String?,
+        amountDisplay: String?
+    ): String {
+        val cleanPnr = pnr?.trim()?.uppercase(Locale.US)?.replace(Regex("[^A-Z0-9]"), "")
+        if (!cleanPnr.isNullOrBlank()) {
+            return "PNR:$cleanPnr"
+        }
+        val base = computeBaseKey(type = type, address = address, dueTimestamp = dueTimestamp)
+        val cleanAmount = normalizeAmountForKey(amountDisplay)
+        return if (cleanAmount != null) "$base|$cleanAmount" else base
+    }
+
+    fun computeBaseKey(
+        type: String,
+        address: String,
+        dueTimestamp: Long
+    ): String {
+        val cleanType = type.trim().uppercase(Locale.US).ifBlank { ReminderType.MANUAL.code }
+        val normalizedSender = SmsClassifierEngine.normalizeAddress(address)
+            .lowercase(Locale.US)
+            .ifBlank { "unknown" }
+        val dayKey = dayBucketKey(dueTimestamp)
+        return "$cleanType|$normalizedSender|$dayKey"
+    }
+
+    fun normalizeAmountForKey(amountDisplay: String?): String? {
+        if (amountDisplay.isNullOrBlank()) return null
+        val numeric = amountDisplay
+            .replace("₹", "")
+            .replace("INR", "", ignoreCase = true)
+            .replace("Rs.", "", ignoreCase = true)
+            .replace("Rs", "", ignoreCase = true)
+            .replace(",", "")
+            .trim()
+        val parsed = numeric.toDoubleOrNull() ?: return numeric.takeIf { it.isNotBlank() }
+        val roundedPaise = Math.round(parsed * 100.0)
+        return if (roundedPaise % 100L == 0L) {
+            (roundedPaise / 100L).toString()
+        } else {
+            String.format(Locale.US, "%.2f", roundedPaise / 100.0)
+        }
+    }
+
+    fun dayBucketKey(timestampMillis: Long): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = timestampMillis }
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
     }
 }
