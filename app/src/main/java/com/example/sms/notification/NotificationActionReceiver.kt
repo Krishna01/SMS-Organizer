@@ -65,6 +65,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         }
                         if (prefs.autoMarkReadOnOtpCopy) {
                             SmsRepository(appContext).markMessageAsReadSync(messageId, threadId)
+                            if (threadId > 0L) {
+                                UserPreferencesRepository(appContext).markThreadsLocallyRead(
+                                    mapOf(threadId to maxOf(timestamp, System.currentTimeMillis()))
+                                )
+                            }
                         }
                     } finally {
                         if (notificationId >= 0) {
@@ -111,12 +116,18 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
             ACTION_MARK_READ -> {
                 val pendingResult = goAsync()
+                val appContext = context.applicationContext
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        SmsRepository(context.applicationContext).markMessageAsReadSync(messageId, threadId)
+                        SmsRepository(appContext).markMessageAsReadSync(messageId, threadId)
+                        if (threadId > 0L) {
+                            UserPreferencesRepository(appContext).markThreadsLocallyRead(
+                                mapOf(threadId to System.currentTimeMillis())
+                            )
+                        }
                     } finally {
                         if (notificationId >= 0) {
-                            NotificationManagerCompat.from(context).cancel(notificationId)
+                            NotificationManagerCompat.from(appContext).cancel(notificationId)
                         }
                         pendingResult.finish()
                     }
@@ -130,17 +141,20 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val appContext = context.applicationContext
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        val snoozeDelayMs = java.util.concurrent.TimeUnit.HOURS.toMillis(3L)
-                        val snoozedUntil = System.currentTimeMillis() + snoozeDelayMs
                         val dao = com.example.data.local.SmsManagerDatabase.getInstance(appContext).reminderDao()
-                        dao.setSnoozedUntil(reminderId, snoozedUntil)
-                        com.example.sms.worker.ReminderNotificationScheduler.scheduleCheckAfterDelay(
-                            context = appContext,
-                            uniqueKey = reminderId.toString(),
-                            delayMillis = snoozeDelayMs
-                        )
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(appContext, "Reminder snoozed for 3 hours", Toast.LENGTH_SHORT).show()
+                        val existing = dao.getById(reminderId)
+                        if (existing != null && !existing.isCompleted && !existing.isIgnored) {
+                            val snoozeDelayMs = java.util.concurrent.TimeUnit.HOURS.toMillis(3L)
+                            val snoozedUntil = System.currentTimeMillis() + snoozeDelayMs
+                            dao.setSnoozedUntil(reminderId, snoozedUntil)
+                            com.example.sms.worker.ReminderNotificationScheduler.scheduleCheckAfterDelay(
+                                context = appContext,
+                                uniqueKey = reminderId.toString(),
+                                delayMillis = snoozeDelayMs
+                            )
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(appContext, "Reminder snoozed for 3 hours", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     } finally {
                         if (notificationId >= 0) {

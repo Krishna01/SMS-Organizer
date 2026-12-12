@@ -1,7 +1,6 @@
 package com.example
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -330,6 +329,77 @@ class ReminderDeduplicationTest {
             assertEquals(21L, billRow.smsId)
             assertFalse("isIgnored must default to false on MIGRATION_4_5", billRow.isIgnored)
             assertTrue(billRow.dedupeKey.startsWith("BILL_ELECTRICITY|bescom|2026-12-22|1200"))
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun migration4To5PreservesExistingRemindersAndDefaultsIsIgnoredFalse() = runTest {
+        val dbName = "migration_4_5_test.db"
+        context.deleteDatabase(dbName)
+
+        val due = dateMillis(2026, 12, 27, 9, 0)
+        val helperConfig = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(4) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    SmsManagerDatabase.MIGRATION_1_2.migrate(db)
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS `otp_records` (
+                            `smsId` INTEGER NOT NULL,
+                            `threadId` INTEGER NOT NULL,
+                            `address` TEXT NOT NULL,
+                            `displayName` TEXT NOT NULL,
+                            `body` TEXT NOT NULL,
+                            `otpCode` TEXT NOT NULL,
+                            `timestamp` INTEGER NOT NULL,
+                            `copiedAt` INTEGER NOT NULL,
+                            PRIMARY KEY(`smsId`)
+                        )
+                        """.trimIndent()
+                    )
+                    SmsManagerDatabase.MIGRATION_2_3.migrate(db)
+                    SmsManagerDatabase.MIGRATION_3_4.migrate(db)
+
+                    db.execSQL(
+                        """
+                        INSERT INTO `reminders`
+                        (`smsId`,`threadId`,`address`,`displayName`,`type`,`title`,`subtitle`,`amountDisplay`,`minDueDisplay`,`pnr`,`fromLocation`,`toLocation`,`journeyTimeDisplay`,`dueTimestamp`,`isCompleted`,`snoozedUntil`,`lastNotifiedAt`,`createdAt`,`dedupeKey`)
+                        VALUES
+                        (30,3,'AD-HDFCBK','HDFC Bank','BILL_CREDIT_CARD','HDFC Credit Card Bill','Total Due','₹12,000',NULL,NULL,NULL,NULL,NULL,$due,1,0,0,1000,'BILL_CREDIT_CARD|hdfcbk|2026-12-27|12000')
+                        """.trimIndent()
+                    )
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+
+        val openHelper = FrameworkSQLiteOpenHelperFactory().create(helperConfig)
+        openHelper.writableDatabase.close()
+        openHelper.close()
+
+        val migratedDb = Room.databaseBuilder(context, SmsManagerDatabase::class.java, dbName)
+            .addMigrations(
+                SmsManagerDatabase.MIGRATION_1_2,
+                SmsManagerDatabase.MIGRATION_2_3,
+                SmsManagerDatabase.MIGRATION_3_4,
+                SmsManagerDatabase.MIGRATION_4_5
+            )
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val rows = migratedDb.reminderDao().getAllSync()
+            assertEquals(1, rows.size)
+            val saved = rows.first()
+            assertEquals(30L, saved.smsId)
+            assertTrue("Completed state must survive 4->5 migration", saved.isCompleted)
+            assertFalse("isIgnored must default to false after 4->5 migration", saved.isIgnored)
+            assertEquals("BILL_CREDIT_CARD|hdfcbk|2026-12-27|12000", saved.dedupeKey)
         } finally {
             migratedDb.close()
             context.deleteDatabase(dbName)

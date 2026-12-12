@@ -98,27 +98,29 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                                     dueTimestamp = parsed.dueTimestamp
                                 )
                             )
-                            val existingMeta = messageMetaDao.getBySmsId(inserted.messageId)
-                            messageMetaDao.upsert(
-                                (existingMeta ?: com.example.data.local.MessageMetaEntity(
-                                    smsId = inserted.messageId,
-                                    threadId = inserted.threadId,
-                                    address = sender,
-                                    displayName = displayName,
-                                    body = fullBody,
-                                    timestamp = timestamp,
-                                    isIncoming = true
-                                )).copy(
-                                    hasReminder = true,
-                                    updatedAt = System.currentTimeMillis()
-                                )
-                            )
                             val savedReminder = reminderDao.getById(reminderId)
-                            if (savedReminder != null && !savedReminder.isCompleted && !savedReminder.isIgnored) {
-                                com.example.sms.worker.ReminderNotificationScheduler.scheduleForReminder(
-                                    context = appContext,
-                                    reminder = savedReminder
+                            if (savedReminder != null && !savedReminder.isIgnored) {
+                                val existingMeta = messageMetaDao.getBySmsId(inserted.messageId)
+                                messageMetaDao.upsert(
+                                    (existingMeta ?: com.example.data.local.MessageMetaEntity(
+                                        smsId = inserted.messageId,
+                                        threadId = inserted.threadId,
+                                        address = sender,
+                                        displayName = displayName,
+                                        body = fullBody,
+                                        timestamp = timestamp,
+                                        isIncoming = true
+                                    )).copy(
+                                        hasReminder = true,
+                                        updatedAt = System.currentTimeMillis()
+                                    )
                                 )
+                                if (!savedReminder.isCompleted) {
+                                    com.example.sms.worker.ReminderNotificationScheduler.scheduleForReminder(
+                                        context = appContext,
+                                        reminder = savedReminder
+                                    )
+                                }
                             }
                         }
                     }

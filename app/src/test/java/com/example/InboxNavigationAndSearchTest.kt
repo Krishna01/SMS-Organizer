@@ -3,6 +3,12 @@ package com.example
 import com.example.model.ConversationThread
 import com.example.model.InboxTab
 import com.example.model.SmsCategory
+import com.example.model.TransactionDirection
+import com.example.model.TransactionInfo
+import com.example.ui.screens.INBOX_OVERFLOW_MENU_ORDER
+import com.example.ui.screens.InboxOverflowMenuItem
+import com.example.ui.screens.shouldShowTopBarUnreadToggle
+import com.example.ui.viewmodel.SmsAppViewModel
 import com.example.ui.viewmodel.SmsUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,21 +41,50 @@ class InboxNavigationAndSearchTest {
     )
 
     @Test
-    fun inboxTabOrderMatchesBottomBarSpec() {
+    fun inboxTabOrderMatchesFourTabBottomBarSpec() {
         assertEquals(
             listOf(
                 InboxTab.PERSONAL,
                 InboxTab.TRANSACTIONS,
                 InboxTab.PROMOTIONS,
-                InboxTab.REMINDERS,
-                InboxTab.SETTINGS
+                InboxTab.REMINDERS
             ),
             InboxTab.entries.toList()
         )
     }
 
     @Test
-    fun unreadCountByTabMatchesOrderAndCounts() {
+    fun overflowMenuPlacesSettingsLastAfterStarredArchivedDeleted() {
+        assertEquals(
+            listOf(
+                InboxOverflowMenuItem.STARRED,
+                InboxOverflowMenuItem.ARCHIVED,
+                InboxOverflowMenuItem.DELETED,
+                InboxOverflowMenuItem.SETTINGS
+            ),
+            INBOX_OVERFLOW_MENU_ORDER
+        )
+        assertEquals(InboxOverflowMenuItem.SETTINGS, INBOX_OVERFLOW_MENU_ORDER.last())
+    }
+
+    @Test
+    fun topBarUnreadToggleShowsOnMessageTabsAndSearchButHidesOnReminders() {
+        assertTrue(shouldShowTopBarUnreadToggle(true, isSelectionMode = false, isSearchOpen = false, selectedTab = InboxTab.PERSONAL))
+        assertTrue(shouldShowTopBarUnreadToggle(true, isSelectionMode = false, isSearchOpen = false, selectedTab = InboxTab.TRANSACTIONS))
+        assertTrue(shouldShowTopBarUnreadToggle(true, isSelectionMode = false, isSearchOpen = false, selectedTab = InboxTab.PROMOTIONS))
+        assertFalse(shouldShowTopBarUnreadToggle(true, isSelectionMode = false, isSearchOpen = false, selectedTab = InboxTab.REMINDERS))
+
+        // Remains visible when search field is open (even if opened from Reminders)
+        assertTrue(shouldShowTopBarUnreadToggle(true, isSelectionMode = false, isSearchOpen = true, selectedTab = InboxTab.REMINDERS))
+        assertTrue(shouldShowTopBarUnreadToggle(true, isSelectionMode = false, isSearchOpen = true, selectedTab = InboxTab.PERSONAL))
+
+        // Hidden without permission or in selection mode
+        assertFalse(shouldShowTopBarUnreadToggle(false, isSelectionMode = false, isSearchOpen = false, selectedTab = InboxTab.PERSONAL))
+        assertFalse(shouldShowTopBarUnreadToggle(true, isSelectionMode = true, isSearchOpen = false, selectedTab = InboxTab.PERSONAL))
+    }
+
+    @Test
+    fun unreadCountByTabMatchesFourTabOrderAndCounts() {
         val state = SmsUiState(
             allThreads = listOf(
                 thread(1L, "Alice", "+919876543210", "Hey", SmsCategory.PERSONAL, unread = 2),
@@ -63,8 +98,7 @@ class InboxNavigationAndSearchTest {
                 InboxTab.PERSONAL,
                 InboxTab.TRANSACTIONS,
                 InboxTab.PROMOTIONS,
-                InboxTab.REMINDERS,
-                InboxTab.SETTINGS
+                InboxTab.REMINDERS
             ),
             state.unreadCountByTab.keys.toList()
         )
@@ -72,7 +106,6 @@ class InboxNavigationAndSearchTest {
         assertEquals(3, state.unreadCountByTab[InboxTab.TRANSACTIONS])
         assertEquals(4, state.unreadCountByTab[InboxTab.PROMOTIONS])
         assertEquals(5, state.unreadCountByTab[InboxTab.REMINDERS])
-        assertEquals(0, state.unreadCountByTab[InboxTab.SETTINGS])
     }
 
     @Test
@@ -142,5 +175,38 @@ class InboxNavigationAndSearchTest {
 
         val allSearch = state.copy(unreadOnlyFilter = false)
         assertEquals(listOf(1L, 2L, 3L, 4L), allSearch.visibleThreads.map { it.threadId })
+    }
+
+    @Test
+    fun searchMatchesSenderBodyOtpBankAndAmountAcrossAllCategories() {
+        val threads = listOf(
+            thread(1L, "Rahul Sharma", "+919876543210", "Preview text", SmsCategory.PERSONAL)
+                .copy(latestBody = "Preview text\nHidden second line invoice"),
+            thread(2L, "Bank Alert", "AD-HDFCBK", "Transaction alert", SmsCategory.TRANSACTIONS)
+                .copy(
+                    latestTransaction = TransactionInfo(
+                        bankName = "HDFC Bank",
+                        amountDisplay = "₹1,250.00",
+                        direction = TransactionDirection.DEBIT
+                    )
+                ),
+            thread(3L, "SBI Auth", "VM-SBIINB", "Security code", SmsCategory.OTPS, otp = "739204")
+        )
+        val base = SmsUiState(selectedTab = InboxTab.PERSONAL, allThreads = threads)
+
+        assertEquals(listOf(1L), base.copy(searchQuery = "Rahul").visibleThreads.map { it.threadId })
+        assertEquals(listOf(1L), base.copy(searchQuery = "invoice").visibleThreads.map { it.threadId })
+        assertEquals(listOf(2L), base.copy(searchQuery = "HDFC").visibleThreads.map { it.threadId })
+        assertEquals(listOf(2L), base.copy(searchQuery = "1250").visibleThreads.map { it.threadId })
+        assertEquals(listOf(3L), base.copy(searchQuery = "739204").visibleThreads.map { it.threadId })
+    }
+
+    @Test
+    fun selectedTabRestoresAfterProcessDeathWithSafeFallback() {
+        assertEquals(InboxTab.TRANSACTIONS, SmsAppViewModel.restoreSelectedTab("TRANSACTIONS"))
+        assertEquals(InboxTab.PROMOTIONS, SmsAppViewModel.restoreSelectedTab("PROMOTIONS"))
+        assertEquals(InboxTab.REMINDERS, SmsAppViewModel.restoreSelectedTab("REMINDERS"))
+        assertEquals(InboxTab.PERSONAL, SmsAppViewModel.restoreSelectedTab(null))
+        assertEquals(InboxTab.PERSONAL, SmsAppViewModel.restoreSelectedTab("SETTINGS"))
     }
 }

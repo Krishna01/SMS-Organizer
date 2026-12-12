@@ -11,8 +11,7 @@ enum class InboxTab(val label: String) {
     PERSONAL("Personal"),
     TRANSACTIONS("Transactions"),
     PROMOTIONS("Promotions"),
-    REMINDERS("Reminders"),
-    SETTINGS("Settings")
+    REMINDERS("Reminders")
 }
 
 enum class SmsDeliveryStatus {

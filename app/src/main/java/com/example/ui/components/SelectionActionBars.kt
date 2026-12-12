@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.filled.AlarmAdd
 import androidx.compose.material.icons.filled.Archive
@@ -23,7 +24,6 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MarkChatRead
@@ -143,7 +143,7 @@ fun SenderSelectionTopBar(
                             .testTag("sender_action_move_to")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.DriveFileMove,
+                            imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
                             contentDescription = "Move to category",
                             tint = cs.onPrimaryContainer
                         )
@@ -425,7 +425,7 @@ fun MessageSelectionTopBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SelectionActionChip(
-                    icon = Icons.Filled.DriveFileMove,
+                    icon = Icons.AutoMirrored.Filled.DriveFileMove,
                     label = "Move to",
                     onClick = onMoveTo,
                     testTag = "msg_action_move_to"

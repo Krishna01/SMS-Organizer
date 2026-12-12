@@ -34,10 +34,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -47,6 +50,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,9 +61,6 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -82,6 +83,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,6 +100,7 @@ import com.example.model.SmsCategory
 import com.example.ui.components.CategoryEmptyState
 import com.example.ui.components.ConversationStatusBadgesRow
 import com.example.ui.components.DefaultSmsSetupBanner
+import com.example.ui.components.InlineOtpReminderIcons
 import com.example.ui.components.OtpCopyPill
 import com.example.ui.components.PermissionOnboardingView
 import com.example.ui.components.SenderAvatar
@@ -107,6 +112,29 @@ import com.example.ui.components.inboxTabIcon
 import com.example.ui.theme.LocalSmsSemanticColors
 import com.example.ui.theme.TimestampMonoStyle
 import com.example.ui.viewmodel.SmsUiState
+
+enum class InboxOverflowMenuItem {
+    STARRED,
+    ARCHIVED,
+    DELETED,
+    SETTINGS
+}
+
+internal val INBOX_OVERFLOW_MENU_ORDER: List<InboxOverflowMenuItem> = listOf(
+    InboxOverflowMenuItem.STARRED,
+    InboxOverflowMenuItem.ARCHIVED,
+    InboxOverflowMenuItem.DELETED,
+    InboxOverflowMenuItem.SETTINGS
+)
+
+internal fun shouldShowTopBarUnreadToggle(
+    hasReadSmsPermission: Boolean,
+    isSelectionMode: Boolean,
+    isSearchOpen: Boolean,
+    selectedTab: InboxTab
+): Boolean = hasReadSmsPermission && !isSelectionMode && (
+    isSearchOpen || selectedTab != InboxTab.REMINDERS
+)
 
 @Composable
 fun InboxScreen(
@@ -177,14 +205,10 @@ fun InboxScreen(
                     InboxTab.entries.forEach { tab ->
                         val unread = uiState.unreadCountByTab[tab] ?: 0
                         NavigationRailItem(
-                            selected = tab != InboxTab.SETTINGS && uiState.selectedTab == tab,
+                            selected = uiState.selectedTab == tab,
                             onClick = {
                                 selectedThreadIds = emptySet()
-                                if (tab == InboxTab.SETTINGS) {
-                                    onOpenSettings()
-                                } else {
-                                    onSelectTab(tab)
-                                }
+                                onSelectTab(tab)
                             },
                             icon = { InboxTabBadgeIcon(tab = tab, badgeCount = unread) },
                             label = { Text(tab.label, maxLines = 1) },
@@ -228,14 +252,10 @@ fun InboxScreen(
                             InboxTab.entries.forEach { tab ->
                                 val unread = uiState.unreadCountByTab[tab] ?: 0
                                 NavigationBarItem(
-                                    selected = tab != InboxTab.SETTINGS && uiState.selectedTab == tab,
+                                    selected = uiState.selectedTab == tab,
                                     onClick = {
                                         selectedThreadIds = emptySet()
-                                        if (tab == InboxTab.SETTINGS) {
-                                            onOpenSettings()
-                                        } else {
-                                            onSelectTab(tab)
-                                        }
+                                        onSelectTab(tab)
                                     },
                                     icon = { InboxTabBadgeIcon(tab = tab, badgeCount = unread) },
                                     label = {
@@ -304,9 +324,18 @@ fun InboxScreen(
                             }
                         )
                     } else {
+                        val showUnreadToggle = shouldShowTopBarUnreadToggle(
+                            hasReadSmsPermission = uiState.hasReadSmsPermission,
+                            isSelectionMode = false,
+                            isSearchOpen = showSearchField,
+                            selectedTab = uiState.selectedTab
+                        )
                         InboxTopHeader(
                             searchQuery = uiState.searchQuery,
                             isSearchOpen = showSearchField,
+                            unreadOnly = uiState.unreadOnlyFilter,
+                            showUnreadToggle = showUnreadToggle,
+                            onToggleUnreadOnly = { onUnreadOnlyFilterChange(!uiState.unreadOnlyFilter) },
                             onOpenSearch = { isSearchExpanded = true },
                             onCloseSearch = {
                                 isSearchExpanded = false
@@ -316,31 +345,8 @@ fun InboxScreen(
                             onOpenStarred = onOpenStarred,
                             onOpenArchived = onOpenArchived,
                             onOpenDeleted = onOpenDeleted,
+                            onOpenSettings = onOpenSettings,
                             showSearchAction = uiState.hasReadSmsPermission
-                        )
-                    }
-
-                    val showUnreadToggle = uiState.hasReadSmsPermission &&
-                        !isSelectionMode &&
-                        (
-                            uiState.isSearchActive ||
-                                uiState.selectedTab in setOf(
-                                    InboxTab.PERSONAL,
-                                    InboxTab.TRANSACTIONS,
-                                    InboxTab.PROMOTIONS
-                                )
-                            )
-
-                    if (showUnreadToggle) {
-                        val unreadBadgeCount = if (uiState.isSearchActive) {
-                            uiState.allThreads.sumOf { it.unreadCount }
-                        } else {
-                            uiState.unreadCountByTab[uiState.selectedTab] ?: 0
-                        }
-                        InboxAllUnreadFilterBar(
-                            unreadOnly = uiState.unreadOnlyFilter,
-                            unreadCount = unreadBadgeCount,
-                            onSelectUnreadOnly = onUnreadOnlyFilterChange
                         )
                     }
 
@@ -365,12 +371,12 @@ fun InboxScreen(
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 8.dp,
-                                bottom = 96.dp
+                                start = 12.dp,
+                                end = 12.dp,
+                                top = 4.dp,
+                                bottom = 88.dp
                             ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (!uiState.isDefaultSmsApp && !uiState.bannerDismissed && !isSelectionMode) {
                                 item(key = "default_banner") {
@@ -425,7 +431,7 @@ fun InboxScreen(
                                             InboxTab.PERSONAL -> SmsCategory.PERSONAL
                                             InboxTab.TRANSACTIONS -> SmsCategory.TRANSACTIONS
                                             InboxTab.PROMOTIONS -> SmsCategory.PROMOTIONS
-                                            InboxTab.REMINDERS, InboxTab.SETTINGS -> SmsCategory.PERSONAL
+                                            InboxTab.REMINDERS -> SmsCategory.PERSONAL
                                         }
                                         CategoryEmptyState(
                                             category = emptyCategory,
@@ -550,45 +556,47 @@ fun InboxScreen(
 }
 
 @Composable
-private fun InboxAllUnreadFilterBar(
+private fun TopBarUnreadToggle(
     unreadOnly: Boolean,
-    unreadCount: Int,
-    onSelectUnreadOnly: (Boolean) -> Unit
+    onToggle: () -> Unit
 ) {
-    Row(
+    val cs = MaterialTheme.colorScheme
+    val semantics = LocalSmsSemanticColors.current
+    val accessibilityLabel = if (unreadOnly) {
+        "Showing unread messages only. Tap to show all"
+    } else {
+        "Filter unread messages"
+    }
+
+    IconButton(
+        onClick = onToggle,
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier.testTag("inbox_unread_segmented_toggle")
-        ) {
-            SegmentedButton(
-                selected = !unreadOnly,
-                onClick = { onSelectUnreadOnly(false) },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                icon = {},
-                modifier = Modifier.testTag("inbox_filter_all")
-            ) {
-                Text(
-                    text = "All",
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1
-                )
+            .minimumInteractiveComponentSize()
+            .semantics {
+                selected = unreadOnly
+                contentDescription = accessibilityLabel
             }
-            SegmentedButton(
-                selected = unreadOnly,
-                onClick = { onSelectUnreadOnly(true) },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                icon = {},
-                modifier = Modifier.testTag("inbox_filter_unread")
-            ) {
-                val label = if (unreadCount > 0) "Unread ($unreadCount)" else "Unread"
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1
+            .testTag("inbox_filter_unread")
+    ) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = if (unreadOnly) cs.primaryContainer else cs.surfaceContainerLow,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (unreadOnly) cs.primary.copy(alpha = 0.45f) else semantics.cardBorder
+            ),
+            modifier = Modifier.size(width = 36.dp, height = 32.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (unreadOnly) {
+                        Icons.Filled.MarkEmailUnread
+                    } else {
+                        Icons.Outlined.MarkEmailUnread
+                    },
+                    contentDescription = null,
+                    tint = if (unreadOnly) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -609,13 +617,13 @@ private fun UnreadEmptyState(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "All caught up",
+            text = "No unread messages",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = cs.onSurface
         )
         Text(
-            text = "No unread conversations in $tabLabel.",
+            text = "All conversations in $tabLabel are read.",
             style = MaterialTheme.typography.bodyMedium,
             color = cs.onSurfaceVariant
         )
@@ -623,7 +631,7 @@ private fun UnreadEmptyState(
             onClick = onShowAll,
             modifier = Modifier.testTag("unread_empty_show_all")
         ) {
-            Text("Show all messages")
+            Text("Show all")
         }
     }
 }
@@ -650,12 +658,16 @@ private fun InboxTabBadgeIcon(tab: InboxTab, badgeCount: Int) {
 private fun InboxTopHeader(
     searchQuery: String,
     isSearchOpen: Boolean,
+    unreadOnly: Boolean,
+    showUnreadToggle: Boolean,
+    onToggleUnreadOnly: () -> Unit,
     onOpenSearch: () -> Unit,
     onCloseSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onOpenStarred: () -> Unit,
     onOpenArchived: () -> Unit,
     onOpenDeleted: () -> Unit,
+    onOpenSettings: () -> Unit,
     showSearchAction: Boolean
 ) {
     val cs = MaterialTheme.colorScheme
@@ -672,62 +684,74 @@ private fun InboxTopHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
         if (isSearchOpen && showSearchAction) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.search_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    IconButton(
-                        onClick = onCloseSearch,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("close_search_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Close search",
-                            tint = cs.onSurfaceVariant
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.search_placeholder),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
+                    },
+                    leadingIcon = {
                         IconButton(
-                            onClick = { onSearchQueryChange("") },
+                            onClick = onCloseSearch,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .testTag("clear_search_button")
+                                .testTag("close_search_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.search_clear)
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Close search",
+                                tint = cs.onSurfaceVariant
                             )
                         }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = cs.surface,
-                    unfocusedContainerColor = cs.surfaceContainerLow,
-                    unfocusedBorderColor = semantics.cardBorder,
-                    focusedBorderColor = cs.primary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(searchFocusRequester)
-                    .testTag("search_input")
-            )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchQueryChange("") },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("clear_search_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.search_clear)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = cs.surface,
+                        unfocusedContainerColor = cs.surfaceContainerLow,
+                        unfocusedBorderColor = semantics.cardBorder,
+                        focusedBorderColor = cs.primary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(searchFocusRequester)
+                        .testTag("search_input")
+                )
+                if (showUnreadToggle) {
+                    TopBarUnreadToggle(
+                        unreadOnly = unreadOnly,
+                        onToggle = onToggleUnreadOnly
+                    )
+                }
+            }
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -735,13 +759,17 @@ private fun InboxTopHeader(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.headlineMedium,
-                        color = cs.onBackground
+                        color = cs.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -762,13 +790,22 @@ private fun InboxTopHeader(
                                 text = "Offline",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = semantics.onPrivacyBadgeContainer
+                                color = semantics.onPrivacyBadgeContainer,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showUnreadToggle) {
+                        TopBarUnreadToggle(
+                            unreadOnly = unreadOnly,
+                            onToggle = onToggleUnreadOnly
+                        )
+                    }
+
                     if (showSearchAction) {
                         IconButton(
                             onClick = onOpenSearch,
@@ -802,33 +839,49 @@ private fun InboxTopHeader(
                             onDismissRequest = { overflowExpanded = false },
                             modifier = Modifier.testTag("inbox_overflow_menu")
                         ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_starred)) },
-                                leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    onOpenStarred()
-                                },
-                                modifier = Modifier.testTag("menu_item_starred")
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_archived)) },
-                                leadingIcon = { Icon(Icons.Filled.Archive, contentDescription = null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    onOpenArchived()
-                                },
-                                modifier = Modifier.testTag("menu_item_archived")
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_deleted)) },
-                                leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    onOpenDeleted()
-                                },
-                                modifier = Modifier.testTag("menu_item_deleted")
-                            )
+                            INBOX_OVERFLOW_MENU_ORDER.forEach { item ->
+                                if (item == InboxOverflowMenuItem.SETTINGS) {
+                                    HorizontalDivider()
+                                }
+                                when (item) {
+                                    InboxOverflowMenuItem.STARRED -> DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.menu_starred)) },
+                                        leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null) },
+                                        onClick = {
+                                            overflowExpanded = false
+                                            onOpenStarred()
+                                        },
+                                        modifier = Modifier.testTag("menu_item_starred")
+                                    )
+                                    InboxOverflowMenuItem.ARCHIVED -> DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.menu_archived)) },
+                                        leadingIcon = { Icon(Icons.Filled.Archive, contentDescription = null) },
+                                        onClick = {
+                                            overflowExpanded = false
+                                            onOpenArchived()
+                                        },
+                                        modifier = Modifier.testTag("menu_item_archived")
+                                    )
+                                    InboxOverflowMenuItem.DELETED -> DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.menu_deleted)) },
+                                        leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
+                                        onClick = {
+                                            overflowExpanded = false
+                                            onOpenDeleted()
+                                        },
+                                        modifier = Modifier.testTag("menu_item_deleted")
+                                    )
+                                    InboxOverflowMenuItem.SETTINGS -> DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.menu_settings)) },
+                                        leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                                        onClick = {
+                                            overflowExpanded = false
+                                            onOpenSettings()
+                                        },
+                                        modifier = Modifier.testTag("menu_item_settings")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -850,9 +903,11 @@ private fun ConversationCard(
     val cs = MaterialTheme.colorScheme
     val semantics = LocalSmsSemanticColors.current
     val isUnread = thread.unreadCount > 0
+    val txInfo = thread.latestTransaction
+    val hasTxSummaryLine = txInfo != null && thread.category == SmsCategory.TRANSACTIONS
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
             containerColor = when {
                 isSelected -> cs.primaryContainer.copy(alpha = 0.55f)
@@ -875,23 +930,24 @@ private fun ConversationCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .defaultMinSize(minHeight = 58.dp)
+            .clip(RoundedCornerShape(14.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
             .testTag("conversation_card_${thread.threadId}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (isSelected) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(cs.primary),
                         contentAlignment = Alignment.Center
                     ) {
@@ -899,17 +955,18 @@ private fun ConversationCard(
                             imageVector = Icons.Filled.Check,
                             contentDescription = "Selected",
                             tint = cs.onPrimary,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 } else {
                     SenderAvatar(
                         displayName = thread.displayName,
-                        category = thread.category
+                        category = thread.category,
+                        size = 40.dp
                     )
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -919,7 +976,7 @@ private fun ConversationCard(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = thread.displayName,
@@ -938,6 +995,76 @@ private fun ConversationCard(
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
+                            if (!hasTxSummaryLine) {
+                                InlineOtpReminderIcons(
+                                    hasOtp = thread.hasOtp,
+                                    hasReminder = thread.hasReminder,
+                                    threadId = thread.threadId
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = formatRelativeTimestamp(thread.timestamp),
+                            style = TimestampMonoStyle,
+                            color = if (isUnread) cs.primary else cs.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = thread.latestSnippet,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (isUnread) FontWeight.Medium else FontWeight.Normal,
+                            color = if (isUnread) cs.onSurface else cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isUnread) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(cs.primary)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (thread.unreadCount > 99) "99+" else thread.unreadCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    if (thread.isPinned || thread.hasStarred || showCategoryBadge) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (thread.isPinned || thread.hasStarred) {
+                                ConversationStatusBadgesRow(
+                                    isPinned = thread.isPinned,
+                                    hasOtp = false,
+                                    hasStarred = thread.hasStarred,
+                                    hasReminder = false,
+                                    threadId = thread.threadId
+                                )
+                            }
                             if (showCategoryBadge) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
@@ -947,68 +1074,18 @@ private fun ConversationCard(
                                         text = thread.category.label,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = cs.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = formatRelativeTimestamp(thread.timestamp),
-                            style = TimestampMonoStyle,
-                            color = if (isUnread) cs.primary else cs.onSurfaceVariant
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = thread.latestSnippet,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isUnread) FontWeight.Medium else FontWeight.Normal,
-                            color = if (isUnread) cs.onSurface else cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (isUnread) {
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Box(
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(cs.primary)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (thread.unreadCount > 99) "99+" else thread.unreadCount.toString(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = cs.onPrimary
-                                )
-                            }
-                        }
-                    }
-
-                    if (thread.isPinned || thread.hasOtp || thread.hasStarred || thread.hasReminder) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        ConversationStatusBadgesRow(
-                            isPinned = thread.isPinned,
-                            hasOtp = thread.hasOtp,
-                            hasStarred = thread.hasStarred,
-                            hasReminder = thread.hasReminder,
-                            threadId = thread.threadId
-                        )
                     }
 
                     val otpCode = thread.latestOtp
                     if (!otpCode.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         OtpCopyPill(
                             otpCode = otpCode,
                             onCopy = { onCopyOtp(otpCode) },
@@ -1016,10 +1093,15 @@ private fun ConversationCard(
                         )
                     }
 
-                    val txInfo = thread.latestTransaction
-                    if (txInfo != null && thread.category == SmsCategory.TRANSACTIONS) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        TransactionBadgesRow(info = txInfo)
+                    if (hasTxSummaryLine) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        TransactionBadgesRow(
+                            info = txInfo,
+                            compact = true,
+                            hasOtp = thread.hasOtp,
+                            hasReminder = thread.hasReminder,
+                            threadId = thread.threadId
+                        )
                     }
                 }
             }

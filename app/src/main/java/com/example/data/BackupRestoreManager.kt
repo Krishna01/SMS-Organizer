@@ -511,6 +511,8 @@ class BackupRestoreManager(
                 )
             }
 
+            val previousReminderIds = database.reminderDao().getAllSync().map { it.id }
+
             database.withTransaction {
                 database.senderMetaDao().clearAll()
                 database.messageMetaDao().clearAll()
@@ -546,6 +548,10 @@ class BackupRestoreManager(
 
             onProgress(0.52f, "Rescheduling active reminder alerts...")
             runCatching {
+                previousReminderIds.forEach { oldId ->
+                    com.example.sms.notification.SmsNotificationHelper.cancelReminderNotification(context, oldId)
+                    ReminderNotificationScheduler.cancelForReminder(context, oldId)
+                }
                 database.reminderDao().getAllSync()
                     .filter { !it.isCompleted && !it.isIgnored }
                     .forEach { reminder ->

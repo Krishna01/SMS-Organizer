@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -113,8 +114,8 @@ fun StarredMessagesScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(items = starredMessages, key = { it.smsId }) { item ->
                     MessageCollectionCard(
@@ -127,11 +128,12 @@ fun StarredMessagesScreen(
                             OutlinedButton(
                                 onClick = { onUnstar(item.smsId) },
                                 shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("unstar_btn_${item.smsId}")
                             ) {
-                                Icon(Icons.Filled.StarOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Unstar")
+                                Icon(Icons.Filled.StarOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Unstar", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     )
@@ -186,8 +188,8 @@ fun ArchivedScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (archivedThreads.isNotEmpty()) {
                     item(key = "header_archived_threads") {
@@ -204,11 +206,12 @@ fun ArchivedScreen(
                                 FilledTonalButton(
                                     onClick = { onUnarchiveSender(thread.normalizedAddress) },
                                     shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier.testTag("unarchive_thread_${thread.threadId}")
                                 ) {
-                                    Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Unarchive")
+                                    Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Unarchive", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         )
@@ -217,7 +220,7 @@ fun ArchivedScreen(
 
                 if (archivedMessages.isNotEmpty()) {
                     item(key = "header_archived_messages") {
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         CollectionSectionHeader("Archived Messages (${archivedMessages.size})")
                     }
                     items(items = archivedMessages, key = { "msg_${it.smsId}" }) { msg ->
@@ -231,11 +234,12 @@ fun ArchivedScreen(
                                 FilledTonalButton(
                                     onClick = { onUnarchiveMessage(msg.smsId) },
                                     shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier.testTag("unarchive_msg_${msg.smsId}")
                                 ) {
-                                    Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Unarchive")
+                                    Icon(Icons.Filled.Unarchive, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Unarchive", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         )
@@ -290,30 +294,32 @@ fun BlockedScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 item(key = "header_blocked_senders") {
                     CollectionSectionHeader("Blocked Senders (${blockedSenders.size})")
                 }
                 items(items = blockedSenders, key = { it.normalizedAddress }) { sender ->
                     Card(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = cs.surface),
                         border = BorderStroke(1.dp, semantics.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 58.dp)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 SenderAvatar(
                                     displayName = sender.displayName,
@@ -331,17 +337,21 @@ fun BlockedScreen(
                                         Text(
                                             text = sender.address,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = cs.onSurfaceVariant
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
                             OutlinedButton(
                                 onClick = { onUnblockSender(sender.normalizedAddress) },
                                 shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("unblock_${sender.normalizedAddress}")
                             ) {
-                                Text("Unblock")
+                                Text("Unblock", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -349,7 +359,7 @@ fun BlockedScreen(
 
                 if (blockedMessages.isNotEmpty()) {
                     item(key = "header_blocked_messages") {
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         CollectionSectionHeader("Blocked Messages (${blockedMessages.size})")
                     }
                     items(items = blockedMessages, key = { "blocked_msg_${it.id}" }) { msg ->
@@ -360,7 +370,7 @@ fun BlockedScreen(
                             body = msg.body,
                             timestamp = msg.timestamp,
                             onClick = {},
-                            actions = {}
+                            actions = null
                         )
                     }
                 }
@@ -423,8 +433,8 @@ fun DeletedMessagesScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(items = deletedMessages, key = { it.smsId }) { item ->
                     MessageCollectionCard(
@@ -438,25 +448,27 @@ fun DeletedMessagesScreen(
                                 FilledTonalButton(
                                     onClick = { onRestore(item.smsId) },
                                     shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier.testTag("restore_msg_${item.smsId}")
                                 ) {
-                                    Icon(Icons.Filled.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Restore")
+                                    Icon(Icons.Filled.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Restore", style = MaterialTheme.typography.labelMedium)
                                 }
                                 OutlinedButton(
                                     onClick = { onDeletePermanently(item.smsId) },
                                     shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier.testTag("perm_delete_msg_${item.smsId}")
                                 ) {
                                     Icon(
                                         Icons.Filled.DeleteForever,
                                         contentDescription = null,
                                         tint = cs.error,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Delete", color = cs.error)
+                                    Text("Delete", color = cs.error, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
@@ -510,32 +522,33 @@ private fun MessageCollectionCard(
     body: String,
     timestamp: Long,
     onClick: () -> Unit,
-    actions: @Composable () -> Unit
+    actions: (@Composable () -> Unit)? = null
 ) {
     val cs = MaterialTheme.colorScheme
     val semantics = LocalSmsSemanticColors.current
 
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = cs.surface),
         border = BorderStroke(1.dp, semantics.cardBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .defaultMinSize(minHeight = 58.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.Top
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = if (actions == null) Alignment.CenterVertically else Alignment.Top
         ) {
             SenderAvatar(
                 displayName = displayName.ifBlank { address },
                 category = SmsCategory.PERSONAL,
                 size = 40.dp
             )
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -553,26 +566,33 @@ private fun MessageCollectionCard(
                             Text(
                                 text = address,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = formatRelativeTimestamp(timestamp),
                         style = TimestampMonoStyle,
-                        color = cs.onSurfaceVariant
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = body.replace('\n', ' ').trim(),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                actions()
+                if (actions != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    actions()
+                }
             }
         }
     }

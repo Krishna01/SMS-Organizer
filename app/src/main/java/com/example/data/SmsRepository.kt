@@ -301,8 +301,13 @@ class SmsRepository(private val context: Context) {
         }.sortedWith(
             compareByDescending<ConversationThread> {
                 it.isPinned && (it.category == SmsCategory.PERSONAL || it.category == SmsCategory.TRANSACTIONS)
-            }.thenByDescending { it.pinnedAt }
-                .thenByDescending { it.timestamp }
+            }.thenByDescending {
+                if (it.isPinned && (it.category == SmsCategory.PERSONAL || it.category == SmsCategory.TRANSACTIONS)) {
+                    it.pinnedAt
+                } else {
+                    0L
+                }
+            }.thenByDescending { it.timestamp }
         )
     }
 

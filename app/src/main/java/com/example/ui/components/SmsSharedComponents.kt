@@ -36,12 +36,10 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -67,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -76,6 +75,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.InboxTab
 import com.example.model.SmsCategory
@@ -103,7 +103,6 @@ fun inboxTabIcon(tab: InboxTab): ImageVector = when (tab) {
     InboxTab.TRANSACTIONS -> Icons.Filled.AccountBalance
     InboxTab.PROMOTIONS -> Icons.Filled.LocalOffer
     InboxTab.REMINDERS -> Icons.AutoMirrored.Filled.EventNote
-    InboxTab.SETTINGS -> Icons.Filled.Settings
 }
 
 fun formatRelativeTimestamp(timestamp: Long): String {
@@ -205,17 +204,23 @@ fun SenderAvatar(
         computeSenderAvatarInitials(displayName)
     }
 
+    val cornerRadius = if (size <= 40.dp) 12.dp else 14.dp
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val baseSp = if (size <= 40.dp) 14f else 16f
+    val maxEffectiveSp = if (size <= 40.dp) 18f else 21f
+    val avatarFontSize = ((baseSp * fontScale).coerceAtMost(maxEffectiveSp) / fontScale).sp
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(cornerRadius))
             .background(containerColor),
         contentAlignment = Alignment.Center
     ) {
         if (initials.isNotEmpty()) {
             Text(
                 text = initials,
-                style = MaterialTheme.typography.titleMedium,
+                style = (if (size <= 40.dp) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
+                    .copy(fontSize = avatarFontSize, lineHeight = avatarFontSize * 1.15f),
                 fontWeight = FontWeight.Bold,
                 color = contentColor,
                 maxLines = 1,
@@ -294,28 +299,75 @@ fun OtpCopyPill(
     }
 }
 
+@Composable
+fun InlineOtpReminderIcons(
+    hasOtp: Boolean,
+    hasReminder: Boolean,
+    threadId: Long,
+    modifier: Modifier = Modifier
+) {
+    if (!hasOtp && !hasReminder) return
+    val cs = MaterialTheme.colorScheme
+    val semantics = LocalSmsSemanticColors.current
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (hasOtp) {
+            Icon(
+                imageVector = Icons.Filled.Key,
+                contentDescription = stringResource(R.string.badge_otp),
+                tint = semantics.otpAccent,
+                modifier = Modifier
+                    .size(15.dp)
+                    .testTag("thread_badge_otp_$threadId")
+            )
+        }
+        if (hasReminder) {
+            Icon(
+                imageVector = Icons.Filled.Alarm,
+                contentDescription = stringResource(R.string.badge_reminder),
+                tint = cs.secondary,
+                modifier = Modifier
+                    .size(15.dp)
+                    .testTag("thread_badge_reminder_$threadId")
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransactionBadgesRow(
     info: TransactionInfo,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    hasOtp: Boolean = false,
+    hasReminder: Boolean = false,
+    threadId: Long = -1L
 ) {
     val semantics = LocalSmsSemanticColors.current
     val cs = MaterialTheme.colorScheme
+    val pillHorizontalPadding = if (compact) 6.dp else 8.dp
+    val pillVerticalPadding = if (compact) 2.dp else 4.dp
+    val itemSpacing = if (compact) 5.dp else 6.dp
 
     FlowRow(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(itemSpacing),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         // Bank / UPI issuer pill
         if (!info.bankName.isNullOrBlank()) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.align(Alignment.CenterVertically),
+                shape = RoundedCornerShape(if (compact) 6.dp else 8.dp),
                 color = cs.surfaceContainerHigh
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = pillHorizontalPadding, vertical = pillVerticalPadding),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -335,7 +387,9 @@ fun TransactionBadgesRow(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = cs.onSurface
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -364,11 +418,12 @@ fun TransactionBadgesRow(
         }
 
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.align(Alignment.CenterVertically),
+            shape = RoundedCornerShape(if (compact) 6.dp else 8.dp),
             color = dirBg
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = pillHorizontalPadding, vertical = pillVerticalPadding),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -380,14 +435,29 @@ fun TransactionBadgesRow(
                 )
                 Text(
                     text = if (!info.amountDisplay.isNullOrBlank()) {
-                        "${info.amountDisplay} · $dirLabel"
+                        "$dirLabel ${info.amountDisplay}"
                     } else {
                         dirLabel
                     },
-                    style = AmountBadgeTextStyle,
-                    color = dirFg
+                    style = if (compact) {
+                        AmountBadgeTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize)
+                    } else {
+                        AmountBadgeTextStyle
+                    },
+                    color = dirFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+
+        if (hasOtp || hasReminder) {
+            InlineOtpReminderIcons(
+                hasOtp = hasOtp,
+                hasReminder = hasReminder,
+                threadId = threadId,
+                modifier = Modifier.align(Alignment.CenterVertically)
+            )
         }
     }
 }
