@@ -22,10 +22,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoDelete
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Sms
@@ -33,7 +35,6 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -47,7 +48,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -63,7 +63,6 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.ThemeMode
 import com.example.model.ThemePalette
-import com.example.ui.components.formatRelativeTimestamp
 import com.example.ui.theme.LocalSmsSemanticColors
 import com.example.ui.viewmodel.SmsUiState
 
@@ -71,14 +70,15 @@ import com.example.ui.viewmodel.SmsUiState
 @Composable
 fun SettingsScreen(
     uiState: SmsUiState,
+    blockedCount: Int,
     snackbarHostState: SnackbarHostState,
     onNavigateBack: () -> Unit,
+    onOpenManageOtps: () -> Unit,
+    onOpenBlocked: () -> Unit,
     onRequestDefaultSms: () -> Unit,
     onRequestPermissions: () -> Unit,
     onSelectThemePalette: (ThemePalette) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
-    onToggleAutoDeleteOtps: (Boolean) -> Unit,
-    onSweepExpiredOtpsNow: () -> Unit,
     onResetSenderOverride: (String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -217,7 +217,112 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Theme Studio Section (All 4 Themes + Mode Posture)
+            // 2. Single Consolidated Manage OTPs Entry (no duplicate OTP entries elsewhere)
+            item(key = "section_manage_otps") {
+                SettingsSectionHeader(title = stringResource(R.string.manage_otps_title))
+                Spacer(modifier = Modifier.height(8.dp))
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = cs.surface),
+                    border = BorderStroke(1.dp, semantics.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenManageOtps)
+                        .testTag("settings_manage_otps_row")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = semantics.otpContainer,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Key,
+                                    contentDescription = null,
+                                    tint = semantics.onOtpContainer,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.manage_otps_title),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "${uiState.otpItems.size} OTPs · Auto-delete 24h ${if (prefs.autoDeleteOtpsEnabled) "On" else "Off"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open Manage OTPs",
+                            tint = cs.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = cs.surface),
+                    border = BorderStroke(1.dp, semantics.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenBlocked)
+                        .testTag("settings_blocked_senders_row")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = cs.errorContainer,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Block,
+                                    contentDescription = null,
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Blocked Senders",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "$blockedCount blocked · Messages stored silently",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open Blocked Senders",
+                            tint = cs.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // 3. Theme Studio Section (All 4 Themes + Mode Posture)
             item(key = "section_theme") {
                 SettingsSectionHeader(title = stringResource(R.string.settings_section_appearance))
                 Spacer(modifier = Modifier.height(8.dp))
@@ -281,93 +386,6 @@ fun SettingsScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. OTP Auto-Cleanup (>24h) Section
-            item(key = "section_otp_cleanup") {
-                SettingsSectionHeader(title = stringResource(R.string.settings_section_otp))
-                Spacer(modifier = Modifier.height(8.dp))
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cs.surface),
-                    border = BorderStroke(1.dp, semantics.cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.auto_delete_otps_title),
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = stringResource(R.string.auto_delete_otps_subtitle),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = prefs.autoDeleteOtpsEnabled,
-                                onCheckedChange = onToggleAutoDeleteOtps,
-                                modifier = Modifier.testTag("auto_delete_otp_switch")
-                            )
-                        }
-
-                        HorizontalDivider()
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${uiState.expiredOtpCount} OTP${if (uiState.expiredOtpCount == 1) "" else "s"} older than 24 hours",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                val lastSweepText = if (prefs.lastOtpSweepTimestamp > 0L) {
-                                    "Last sweep: ${formatRelativeTimestamp(prefs.lastOtpSweepTimestamp)} (${prefs.lastOtpSweepCount} removed)"
-                                } else {
-                                    "No cleanup sweeps run yet"
-                                }
-                                Text(
-                                    text = lastSweepText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            FilledTonalButton(
-                                onClick = onSweepExpiredOtpsNow,
-                                enabled = !uiState.isSweepingOtps,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("settings_sweep_now_button")
-                            ) {
-                                if (uiState.isSweepingOtps) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Filled.AutoDelete,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(stringResource(R.string.sweep_now))
                                 }
                             }
                         }

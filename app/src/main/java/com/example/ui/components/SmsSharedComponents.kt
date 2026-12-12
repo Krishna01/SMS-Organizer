@@ -25,15 +25,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.InboxTab
 import com.example.model.SmsCategory
 import com.example.model.TransactionDirection
 import com.example.model.TransactionInfo
@@ -90,6 +95,13 @@ fun categoryIcon(category: SmsCategory): ImageVector = when (category) {
     SmsCategory.TRANSACTIONS -> Icons.Filled.AccountBalance
     SmsCategory.OTPS -> Icons.Filled.Key
     SmsCategory.PROMOTIONS -> Icons.Filled.LocalOffer
+}
+
+fun inboxTabIcon(tab: InboxTab): ImageVector = when (tab) {
+    InboxTab.PERSONAL -> Icons.Filled.Person
+    InboxTab.TRANSACTIONS -> Icons.Filled.AccountBalance
+    InboxTab.REMINDERS -> Icons.Filled.EventNote
+    InboxTab.PROMOTIONS -> Icons.Filled.LocalOffer
 }
 
 fun formatRelativeTimestamp(timestamp: Long): String {
@@ -349,6 +361,148 @@ fun TransactionBadgesRow(
 }
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@Composable
+fun StatusIconBadge(
+    icon: ImageVector,
+    contentDescription: String,
+    containerColor: Color,
+    iconTint: Color,
+    testTag: String,
+    badgeSize: Dp = 20.dp,
+    iconSize: Dp = 12.dp,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor,
+        modifier = modifier
+            .size(badgeSize)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+    }
+}
+
+@Composable
+fun ConversationStatusBadgesRow(
+    isPinned: Boolean,
+    hasOtp: Boolean,
+    hasStarred: Boolean,
+    hasReminder: Boolean,
+    threadId: Long,
+    modifier: Modifier = Modifier
+) {
+    if (!isPinned && !hasOtp && !hasStarred && !hasReminder) return
+    val cs = MaterialTheme.colorScheme
+    val semantics = LocalSmsSemanticColors.current
+
+    Row(
+        modifier = modifier.testTag("conversation_badges_$threadId"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (isPinned) {
+            StatusIconBadge(
+                icon = Icons.Filled.PushPin,
+                contentDescription = stringResource(R.string.badge_pinned),
+                containerColor = cs.primaryContainer,
+                iconTint = cs.onPrimaryContainer,
+                testTag = "thread_badge_pinned_$threadId"
+            )
+        }
+        if (hasOtp) {
+            StatusIconBadge(
+                icon = Icons.Filled.Key,
+                contentDescription = stringResource(R.string.badge_otp),
+                containerColor = semantics.otpContainer,
+                iconTint = semantics.onOtpContainer,
+                testTag = "thread_badge_otp_$threadId"
+            )
+        }
+        if (hasStarred) {
+            StatusIconBadge(
+                icon = Icons.Filled.Star,
+                contentDescription = stringResource(R.string.badge_starred),
+                containerColor = cs.tertiaryContainer,
+                iconTint = cs.onTertiaryContainer,
+                testTag = "thread_badge_starred_$threadId"
+            )
+        }
+        if (hasReminder) {
+            StatusIconBadge(
+                icon = Icons.Filled.Alarm,
+                contentDescription = stringResource(R.string.badge_reminder),
+                containerColor = cs.secondaryContainer,
+                iconTint = cs.onSecondaryContainer,
+                testTag = "thread_badge_reminder_$threadId"
+            )
+        }
+    }
+}
+
+@Composable
+fun MessageStatusBadgesRow(
+    hasOtp: Boolean,
+    isStarred: Boolean,
+    hasReminder: Boolean,
+    messageId: Long,
+    isOnOutgoingBubble: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (!hasOtp && !isStarred && !hasReminder) return
+    val cs = MaterialTheme.colorScheme
+    val semantics = LocalSmsSemanticColors.current
+    val outgoingBg = semantics.onOutgoingBubble.copy(alpha = 0.20f)
+    val outgoingFg = semantics.onOutgoingBubble
+
+    Row(
+        modifier = modifier.testTag("message_badges_$messageId"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (hasOtp) {
+            StatusIconBadge(
+                icon = Icons.Filled.Key,
+                contentDescription = stringResource(R.string.badge_otp),
+                containerColor = if (isOnOutgoingBubble) outgoingBg else semantics.otpContainer,
+                iconTint = if (isOnOutgoingBubble) outgoingFg else semantics.onOtpContainer,
+                testTag = "msg_badge_otp_$messageId",
+                badgeSize = 18.dp,
+                iconSize = 11.dp
+            )
+        }
+        if (isStarred) {
+            StatusIconBadge(
+                icon = Icons.Filled.Star,
+                contentDescription = stringResource(R.string.badge_starred),
+                containerColor = if (isOnOutgoingBubble) outgoingBg else cs.tertiaryContainer,
+                iconTint = if (isOnOutgoingBubble) outgoingFg else cs.onTertiaryContainer,
+                testTag = "msg_badge_starred_$messageId",
+                badgeSize = 18.dp,
+                iconSize = 11.dp
+            )
+        }
+        if (hasReminder) {
+            StatusIconBadge(
+                icon = Icons.Filled.Alarm,
+                contentDescription = stringResource(R.string.badge_reminder),
+                containerColor = if (isOnOutgoingBubble) outgoingBg else cs.secondaryContainer,
+                iconTint = if (isOnOutgoingBubble) outgoingFg else cs.onSecondaryContainer,
+                testTag = "msg_badge_reminder_$messageId",
+                badgeSize = 18.dp,
+                iconSize = 11.dp
+            )
+        }
+    }
+}
 
 @Composable
 fun DefaultSmsSetupBanner(

@@ -1,10 +1,10 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,29 +29,30 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoDelete
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -72,48 +73,68 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.ConversationThread
+import com.example.model.InboxTab
 import com.example.model.SmsCategory
 import com.example.ui.components.CategoryEmptyState
+import com.example.ui.components.ConversationStatusBadgesRow
 import com.example.ui.components.DefaultSmsSetupBanner
 import com.example.ui.components.OtpCopyPill
 import com.example.ui.components.PermissionOnboardingView
 import com.example.ui.components.SenderAvatar
-import com.example.ui.components.SenderCategoryOverrideDialog
+import com.example.ui.components.SenderSelectionTopBar
 import com.example.ui.components.TransactionBadgesRow
-import com.example.ui.components.categoryIcon
 import com.example.ui.components.formatRelativeTimestamp
+import com.example.ui.components.inboxTabIcon
 import com.example.ui.theme.LocalSmsSemanticColors
 import com.example.ui.theme.TimestampMonoStyle
 import com.example.ui.viewmodel.SmsUiState
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(
     uiState: SmsUiState,
     snackbarHostState: SnackbarHostState,
-    onSelectCategory: (SmsCategory) -> Unit,
+    onSelectTab: (InboxTab) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onOpenThread: (ConversationThread) -> Unit,
-    onCopyOtp: (String, Long) -> Unit,
-    onMarkThreadRead: (Long) -> Unit,
-    onDeleteThread: (Long) -> Unit,
-    onSetSenderOverride: (String, SmsCategory?) -> Unit,
-    onSweepExpiredOtps: () -> Unit,
+    onCopyOtp: (String, ConversationThread) -> Unit,
+    onPinToggleSenders: (List<ConversationThread>) -> Unit,
+    onArchiveSenders: (List<ConversationThread>) -> Unit,
+    onSoftDeleteSenders: (List<ConversationThread>) -> Unit,
+    onMuteToggleSenders: (List<ConversationThread>) -> Unit,
+    onBlockSenders: (List<ConversationThread>) -> Unit,
+    onSetThreadsReadState: (Set<Long>, Boolean) -> Unit,
     onOpenCompose: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenStarred: () -> Unit,
+    onOpenArchived: () -> Unit,
+    onOpenBackup: () -> Unit,
+    onOpenDeleted: () -> Unit,
     onRequestPermissions: () -> Unit,
     onRequestDefaultSms: () -> Unit,
     onDismissDefaultBanner: () -> Unit
 ) {
-    var actionSheetThread by remember { mutableStateOf<ConversationThread?>(null) }
-    var overrideDialogThread by remember { mutableStateOf<ConversationThread?>(null) }
+    val haptic = LocalHapticFeedback.current
+    var selectedThreadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val isSelectionMode = selectedThreadIds.isNotEmpty()
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedThreadIds = emptySet()
+    }
+
+    val visibleThreads = uiState.visibleThreads
+    val selectedThreads = remember(selectedThreadIds, visibleThreads) {
+        visibleThreads.filter { it.threadId in selectedThreadIds }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -129,16 +150,17 @@ fun InboxScreen(
                     modifier = Modifier.fillMaxHeight()
                 ) {
                     Spacer(modifier = Modifier.height(16.dp))
-                    SmsCategory.entries.forEach { category ->
-                        val unread = uiState.unreadCountByCategory[category] ?: 0
+                    InboxTab.entries.forEach { tab ->
+                        val unread = uiState.unreadCountByTab[tab] ?: 0
                         NavigationRailItem(
-                            selected = uiState.selectedCategory == category,
-                            onClick = { onSelectCategory(category) },
-                            icon = {
-                                CategoryTabIcon(category = category, unreadCount = unread)
+                            selected = uiState.selectedTab == tab,
+                            onClick = {
+                                selectedThreadIds = emptySet()
+                                onSelectTab(tab)
                             },
-                            label = { Text(category.label, maxLines = 1) },
-                            modifier = Modifier.testTag("tab_${category.name.lowercase()}")
+                            icon = { InboxTabBadgeIcon(tab = tab, badgeCount = unread) },
+                            label = { Text(tab.label, maxLines = 1) },
+                            modifier = Modifier.testTag("tab_${tab.name.lowercase()}")
                         )
                     }
                 }
@@ -150,7 +172,10 @@ fun InboxScreen(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 floatingActionButton = {
-                    if (uiState.hasReadSmsPermission) {
+                    if (uiState.hasReadSmsPermission &&
+                        uiState.selectedTab != InboxTab.REMINDERS &&
+                        !isSelectionMode
+                    ) {
                         ExtendedFloatingActionButton(
                             onClick = onOpenCompose,
                             icon = {
@@ -172,23 +197,24 @@ fun InboxScreen(
                             tonalElevation = 2.dp,
                             windowInsets = WindowInsets.navigationBars
                         ) {
-                            SmsCategory.entries.forEach { category ->
-                                val unread = uiState.unreadCountByCategory[category] ?: 0
+                            InboxTab.entries.forEach { tab ->
+                                val unread = uiState.unreadCountByTab[tab] ?: 0
                                 NavigationBarItem(
-                                    selected = uiState.selectedCategory == category,
-                                    onClick = { onSelectCategory(category) },
-                                    icon = {
-                                        CategoryTabIcon(category = category, unreadCount = unread)
+                                    selected = uiState.selectedTab == tab,
+                                    onClick = {
+                                        selectedThreadIds = emptySet()
+                                        onSelectTab(tab)
                                     },
+                                    icon = { InboxTabBadgeIcon(tab = tab, badgeCount = unread) },
                                     label = {
                                         Text(
-                                            text = category.label,
+                                            text = tab.label,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     },
-                                    modifier = Modifier.testTag("tab_${category.name.lowercase()}")
+                                    modifier = Modifier.testTag("tab_${tab.name.lowercase()}")
                                 )
                             }
                         }
@@ -201,12 +227,54 @@ fun InboxScreen(
                         .padding(innerPadding)
                         .widthIn(max = 760.dp)
                 ) {
-                    InboxTopHeader(
-                        searchQuery = uiState.searchQuery,
-                        onSearchQueryChange = onSearchQueryChange,
-                        onOpenSettings = onOpenSettings,
-                        showSearch = uiState.hasReadSmsPermission
-                    )
+                    if (isSelectionMode) {
+                        SenderSelectionTopBar(
+                            selectedCount = selectedThreads.size,
+                            allPinned = selectedThreads.isNotEmpty() && selectedThreads.all { it.isPinned },
+                            allMuted = selectedThreads.isNotEmpty() && selectedThreads.all { it.isMuted },
+                            anyUnread = selectedThreads.any { it.unreadCount > 0 },
+                            onClearSelection = { selectedThreadIds = emptySet() },
+                            onPinToggle = {
+                                onPinToggleSenders(selectedThreads)
+                                selectedThreadIds = emptySet()
+                            },
+                            onArchive = {
+                                onArchiveSenders(selectedThreads)
+                                selectedThreadIds = emptySet()
+                            },
+                            onDelete = {
+                                onSoftDeleteSenders(selectedThreads)
+                                selectedThreadIds = emptySet()
+                            },
+                            onMuteToggle = {
+                                onMuteToggleSenders(selectedThreads)
+                                selectedThreadIds = emptySet()
+                            },
+                            onBlock = {
+                                onBlockSenders(selectedThreads)
+                                selectedThreadIds = emptySet()
+                            },
+                            onReadToggle = {
+                                val markAsRead = selectedThreads.any { it.unreadCount > 0 }
+                                onSetThreadsReadState(selectedThreadIds, markAsRead)
+                                selectedThreadIds = emptySet()
+                            },
+                            onSelectAll = {
+                                selectedThreadIds = visibleThreads.map { it.threadId }.toSet()
+                            }
+                        )
+                    } else {
+                        InboxTopHeader(
+                            searchQuery = uiState.searchQuery,
+                            onSearchQueryChange = onSearchQueryChange,
+                            onOpenSettings = onOpenSettings,
+                            onOpenStarred = onOpenStarred,
+                            onOpenArchived = onOpenArchived,
+                            onOpenBackup = onOpenBackup,
+                            onOpenDeleted = onOpenDeleted,
+                            showSearch = uiState.hasReadSmsPermission
+                        )
+                    }
 
                     if (!uiState.hasReadSmsPermission) {
                         PermissionOnboardingView(
@@ -214,6 +282,8 @@ fun InboxScreen(
                             onGrantPermissions = onRequestPermissions,
                             onSetDefaultSms = onRequestDefaultSms
                         )
+                    } else if (uiState.selectedTab == InboxTab.REMINDERS && uiState.searchQuery.isBlank()) {
+                        RemindersTabPlaceholder(modifier = Modifier.fillMaxSize())
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -225,7 +295,7 @@ fun InboxScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (!uiState.isDefaultSmsApp && !uiState.bannerDismissed) {
+                            if (!uiState.isDefaultSmsApp && !uiState.bannerDismissed && !isSelectionMode) {
                                 item(key = "default_banner") {
                                     DefaultSmsSetupBanner(
                                         onSetDefaultClick = onRequestDefaultSms,
@@ -234,23 +304,10 @@ fun InboxScreen(
                                 }
                             }
 
-                            if (uiState.selectedCategory == SmsCategory.OTPS &&
-                                uiState.searchQuery.isBlank() &&
-                                uiState.expiredOtpCount > 0
-                            ) {
-                                item(key = "otp_sweep_bar") {
-                                    OtpSweepBanner(
-                                        expiredCount = uiState.expiredOtpCount,
-                                        isSweeping = uiState.isSweepingOtps,
-                                        onSweepNow = onSweepExpiredOtps
-                                    )
-                                }
-                            }
-
                             if (uiState.searchQuery.isNotBlank()) {
                                 item(key = "search_summary") {
                                     Text(
-                                        text = "${uiState.visibleThreads.size} matching conversations across all tabs",
+                                        text = "${visibleThreads.size} matching conversations across all tabs",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -269,24 +326,49 @@ fun InboxScreen(
                                         CircularProgressIndicator()
                                     }
                                 }
-                            } else if (uiState.visibleThreads.isEmpty()) {
+                            } else if (visibleThreads.isEmpty()) {
                                 item(key = "empty") {
+                                    val emptyCategory = when (uiState.selectedTab) {
+                                        InboxTab.PERSONAL -> SmsCategory.PERSONAL
+                                        InboxTab.TRANSACTIONS -> SmsCategory.TRANSACTIONS
+                                        InboxTab.PROMOTIONS -> SmsCategory.PROMOTIONS
+                                        InboxTab.REMINDERS -> SmsCategory.PERSONAL
+                                    }
                                     CategoryEmptyState(
-                                        category = uiState.selectedCategory,
+                                        category = emptyCategory,
                                         searchQuery = uiState.searchQuery
                                     )
                                 }
                             } else {
                                 items(
-                                    items = uiState.visibleThreads,
+                                    items = visibleThreads,
                                     key = { it.threadId }
                                 ) { thread ->
+                                    val isSelected = thread.threadId in selectedThreadIds
                                     ConversationCard(
                                         thread = thread,
+                                        isSelected = isSelected,
                                         showCategoryBadge = uiState.searchQuery.isNotBlank(),
-                                        onClick = { onOpenThread(thread) },
-                                        onLongClick = { actionSheetThread = thread },
-                                        onCopyOtp = { otp -> onCopyOtp(otp, thread.threadId) }
+                                        onClick = {
+                                            if (isSelectionMode) {
+                                                selectedThreadIds = if (isSelected) {
+                                                    selectedThreadIds - thread.threadId
+                                                } else {
+                                                    selectedThreadIds + thread.threadId
+                                                }
+                                            } else {
+                                                onOpenThread(thread)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedThreadIds = if (isSelected) {
+                                                selectedThreadIds - thread.threadId
+                                            } else {
+                                                selectedThreadIds + thread.threadId
+                                            }
+                                        },
+                                        onCopyOtp = { otp -> onCopyOtp(otp, thread) }
                                     )
                                 }
                             }
@@ -296,100 +378,77 @@ fun InboxScreen(
             }
         }
     }
-
-    // Long-press quick actions bottom sheet
-    actionSheetThread?.let { thread ->
-        ModalBottomSheet(onDismissRequest = { actionSheetThread = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 24.dp)
-            ) {
-                Text(
-                    text = thread.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-                HorizontalDivider()
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.move_category)) },
-                    supportingContent = { Text("Currently in ${thread.category.label}") },
-                    leadingContent = {
-                        Icon(Icons.Filled.DriveFileMove, contentDescription = null)
-                    },
-                    modifier = Modifier
-                        .clickable {
-                            actionSheetThread = null
-                            overrideDialogThread = thread
-                        }
-                        .testTag("sheet_move_category")
-                )
-                if (thread.unreadCount > 0) {
-                    ListItem(
-                        headlineContent = { Text(stringResource(R.string.mark_as_read)) },
-                        leadingContent = {
-                            Icon(Icons.Filled.DoneAll, contentDescription = null)
-                        },
-                        modifier = Modifier
-                            .clickable {
-                                onMarkThreadRead(thread.threadId)
-                                actionSheetThread = null
-                            }
-                            .testTag("sheet_mark_read")
-                    )
-                }
-                ListItem(
-                    headlineContent = {
-                        Text(
-                            text = stringResource(R.string.delete_thread),
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    },
-                    modifier = Modifier
-                        .clickable {
-                            onDeleteThread(thread.threadId)
-                            actionSheetThread = null
-                        }
-                        .testTag("sheet_delete_thread")
-                )
-            }
-        }
-    }
-
-    overrideDialogThread?.let { thread ->
-        SenderCategoryOverrideDialog(
-            senderDisplayName = thread.displayName,
-            currentCategory = thread.category,
-            isManualOverride = thread.isManualOverride,
-            onSelectCategory = { cat -> onSetSenderOverride(thread.normalizedAddress, cat) },
-            onResetAuto = { onSetSenderOverride(thread.normalizedAddress, null) },
-            onDismiss = { overrideDialogThread = null }
-        )
-    }
 }
 
 @Composable
-private fun CategoryTabIcon(category: SmsCategory, unreadCount: Int) {
+private fun InboxTabBadgeIcon(tab: InboxTab, badgeCount: Int) {
     BadgedBox(
         badge = {
-            if (unreadCount > 0) {
+            if (badgeCount > 0) {
                 Badge {
-                    Text(if (unreadCount > 99) "99+" else unreadCount.toString())
+                    Text(if (badgeCount > 99) "99+" else badgeCount.toString())
                 }
             }
         }
     ) {
         Icon(
-            imageVector = categoryIcon(category),
-            contentDescription = category.label
+            imageVector = inboxTabIcon(tab),
+            contentDescription = tab.label
         )
+    }
+}
+
+@Composable
+private fun RemindersTabPlaceholder(modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val semantics = LocalSmsSemanticColors.current
+
+    Column(
+        modifier = modifier.padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = cs.surface),
+            border = BorderStroke(1.dp, semantics.cardBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = cs.primaryContainer,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.EventNote,
+                            contentDescription = null,
+                            tint = cs.onPrimaryContainer,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Smart Reminders",
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Upcoming, overdue, and completed travel tickets, utility bills, and credit card due dates will appear here.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
     }
 }
 
@@ -398,10 +457,15 @@ private fun InboxTopHeader(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenStarred: () -> Unit,
+    onOpenArchived: () -> Unit,
+    onOpenBackup: () -> Unit,
+    onOpenDeleted: () -> Unit,
     showSearch: Boolean
 ) {
     val cs = MaterialTheme.colorScheme
     val semantics = LocalSmsSemanticColors.current
+    var overflowExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -446,17 +510,71 @@ private fun InboxTopHeader(
                     }
                 }
             }
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("settings_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = stringResource(R.string.settings_title),
-                    tint = cs.onSurfaceVariant
-                )
+
+            Box {
+                IconButton(
+                    onClick = { overflowExpanded = true },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("inbox_overflow_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = stringResource(R.string.more_options),
+                        tint = cs.onSurfaceVariant
+                    )
+                }
+                DropdownMenu(
+                    expanded = overflowExpanded,
+                    onDismissRequest = { overflowExpanded = false },
+                    modifier = Modifier.testTag("inbox_overflow_menu")
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.settings_title)) },
+                        leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                        onClick = {
+                            overflowExpanded = false
+                            onOpenSettings()
+                        },
+                        modifier = Modifier.testTag("menu_item_settings")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_starred)) },
+                        leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null) },
+                        onClick = {
+                            overflowExpanded = false
+                            onOpenStarred()
+                        },
+                        modifier = Modifier.testTag("menu_item_starred")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_archived)) },
+                        leadingIcon = { Icon(Icons.Filled.Archive, contentDescription = null) },
+                        onClick = {
+                            overflowExpanded = false
+                            onOpenArchived()
+                        },
+                        modifier = Modifier.testTag("menu_item_archived")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_backup)) },
+                        leadingIcon = { Icon(Icons.Filled.Backup, contentDescription = null) },
+                        onClick = {
+                            overflowExpanded = false
+                            onOpenBackup()
+                        },
+                        modifier = Modifier.testTag("menu_item_backup")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_deleted)) },
+                        leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
+                        onClick = {
+                            overflowExpanded = false
+                            onOpenDeleted()
+                        },
+                        modifier = Modifier.testTag("menu_item_deleted")
+                    )
+                }
             }
         }
 
@@ -509,76 +627,11 @@ private fun InboxTopHeader(
     }
 }
 
-@Composable
-private fun OtpSweepBanner(
-    expiredCount: Int,
-    isSweeping: Boolean,
-    onSweepNow: () -> Unit
-) {
-    val semantics = LocalSmsSemanticColors.current
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = semantics.otpContainer.copy(alpha = 0.65f)),
-        border = BorderStroke(1.dp, semantics.otpAccent.copy(alpha = 0.35f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("otp_sweep_banner")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.AutoDelete,
-                    contentDescription = null,
-                    tint = semantics.onOtpContainer,
-                    modifier = Modifier.size(20.dp)
-                )
-                Column {
-                    Text(
-                        text = "$expiredCount expired OTP${if (expiredCount == 1) "" else "s"} (>24h)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = semantics.onOtpContainer
-                    )
-                    Text(
-                        text = "Clean up old verification codes",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = semantics.onOtpContainer.copy(alpha = 0.8f)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            FilledTonalButton(
-                onClick = onSweepNow,
-                enabled = !isSweeping,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.testTag("inbox_sweep_now_button")
-            ) {
-                if (isSweeping) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Text(stringResource(R.string.sweep_now))
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationCard(
     thread: ConversationThread,
+    isSelected: Boolean,
     showCategoryBadge: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -591,11 +644,19 @@ private fun ConversationCard(
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isUnread) cs.surface else cs.surfaceContainerLow
+            containerColor = when {
+                isSelected -> cs.primaryContainer.copy(alpha = 0.55f)
+                isUnread -> cs.surface
+                else -> cs.surfaceContainerLow
+            }
         ),
         border = BorderStroke(
-            width = if (isUnread) 1.2.dp else 1.dp,
-            color = if (isUnread) cs.primary.copy(alpha = 0.35f) else semantics.cardBorder
+            width = if (isSelected) 2.dp else if (isUnread) 1.2.dp else 1.dp,
+            color = when {
+                isSelected -> cs.primary
+                isUnread -> cs.primary.copy(alpha = 0.35f)
+                else -> semantics.cardBorder
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -611,10 +672,28 @@ private fun ConversationCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top
             ) {
-                SenderAvatar(
-                    displayName = thread.displayName,
-                    category = thread.category
-                )
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(cs.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = "Selected",
+                            tint = cs.onPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                } else {
+                    SenderAvatar(
+                        displayName = thread.displayName,
+                        category = thread.category
+                    )
+                }
+
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -625,7 +704,7 @@ private fun ConversationCard(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
                                 text = thread.displayName,
@@ -636,6 +715,14 @@ private fun ConversationCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
+                            if (thread.isMuted) {
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsOff,
+                                    contentDescription = "Muted",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                             if (showCategoryBadge) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
@@ -692,9 +779,19 @@ private fun ConversationCard(
                         }
                     }
 
-                    // Prominent 1-tap Copy OTP button right on OTP cards
+                    if (thread.isPinned || thread.hasOtp || thread.hasStarred || thread.hasReminder) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        ConversationStatusBadgesRow(
+                            isPinned = thread.isPinned,
+                            hasOtp = thread.hasOtp,
+                            hasStarred = thread.hasStarred,
+                            hasReminder = thread.hasReminder,
+                            threadId = thread.threadId
+                        )
+                    }
+
                     val otpCode = thread.latestOtp
-                    if (!otpCode.isNullOrBlank() && thread.category == SmsCategory.OTPS) {
+                    if (!otpCode.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(10.dp))
                         OtpCopyPill(
                             otpCode = otpCode,
@@ -703,7 +800,6 @@ private fun ConversationCard(
                         )
                     }
 
-                    // Bank & Amount badges right on Transaction cards
                     val txInfo = thread.latestTransaction
                     if (txInfo != null && thread.category == SmsCategory.TRANSACTIONS) {
                         Spacer(modifier = Modifier.height(10.dp))

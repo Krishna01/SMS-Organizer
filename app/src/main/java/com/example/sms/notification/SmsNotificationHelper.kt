@@ -187,10 +187,10 @@ object SmsNotificationHelper {
         NotificationManagerCompat.from(context).cancel(id)
     }
 
-    fun copyOtpToClipboard(context: Context, otp: String) {
+    fun copyOtpToClipboard(context: Context, otp: String, markSensitive: Boolean = true) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         val clip = ClipData.newPlainText("OTP Code", otp).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (markSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 description.extras = PersistableBundle().apply {
                     putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
                 }

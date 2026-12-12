@@ -7,6 +7,7 @@ import android.provider.Telephony
 import android.util.Log
 import com.example.data.SmsRepository
 import com.example.data.UserPreferencesRepository
+import com.example.data.local.SmsManagerDatabase
 import com.example.domain.SmsClassifierEngine
 import com.example.sms.notification.SmsNotificationHelper
 import kotlinx.coroutines.CoroutineScope
@@ -48,35 +49,42 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             try {
                 val repository = SmsRepository(appContext)
                 val prefs = UserPreferencesRepository(appContext).getCurrentPreferences()
+                val senderMetaDao = SmsManagerDatabase.getInstance(appContext).senderMetaDao()
 
                 for ((sender, bodyBuilder) in groupedBySender) {
                     val fullBody = bodyBuilder.toString()
                     val timestamp = timestampBySender[sender] ?: System.currentTimeMillis()
+                    val normalized = SmsClassifierEngine.normalizeAddress(sender)
+                    val senderMeta = senderMetaDao.getByNormalizedAddress(normalized)
+                    val isBlocked = senderMeta?.isBlocked == true
+                    val isMuted = senderMeta?.isMuted == true
 
                     val inserted = repository.insertIncomingSms(
                         address = sender,
                         body = fullBody,
                         timestamp = timestamp,
-                        read = false
+                        read = isBlocked
                     )
 
-                    val (displayName, isSavedContact) = repository.resolveContactInfo(sender)
-                    val classification = SmsClassifierEngine.classify(
-                        address = sender,
-                        body = fullBody,
-                        isSavedContact = isSavedContact,
-                        manualOverrides = prefs.senderCategoryOverrides
-                    )
+                    if (!isBlocked && !isMuted) {
+                        val (displayName, isSavedContact) = repository.resolveContactInfo(sender)
+                        val classification = SmsClassifierEngine.classify(
+                            address = sender,
+                            body = fullBody,
+                            isSavedContact = isSavedContact,
+                            manualOverrides = prefs.senderCategoryOverrides
+                        )
 
-                    SmsNotificationHelper.showIncomingSmsNotification(
-                        context = appContext,
-                        messageId = inserted.messageId,
-                        threadId = inserted.threadId,
-                        address = sender,
-                        displayName = displayName,
-                        body = fullBody,
-                        classification = classification
-                    )
+                        SmsNotificationHelper.showIncomingSmsNotification(
+                            context = appContext,
+                            messageId = inserted.messageId,
+                            threadId = inserted.threadId,
+                            address = sender,
+                            displayName = displayName,
+                            body = fullBody,
+                            classification = classification
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error processing incoming SMS_DELIVER", e)

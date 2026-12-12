@@ -4,8 +4,21 @@
     <!-- Tabs -->
     <string name="tab_personal">Personal</string>
     <string name="tab_transactions">Transactions</string>
+    <string name="tab_reminders">Reminders</string>
     <string name="tab_otps">OTPs</string>
     <string name="tab_promotions">Promotions</string>
+
+    <!-- Overflow Menu & Collections -->
+    <string name="menu_starred">Starred</string>
+    <string name="menu_archived">Archived</string>
+    <string name="menu_backup">Backup</string>
+    <string name="menu_deleted">Deleted</string>
+    <string name="manage_otps_title">Manage OTPs</string>
+    <string name="manage_otps_subtitle">View all OTPs, copy behavior, and 24h auto-cleanup</string>
+    <string name="otp_copy_auto_mark_read">Mark as read after copying OTP</string>
+    <string name="otp_copy_auto_mark_read_sub">Automatically marks the OTP conversation read when you tap Copy.</string>
+    <string name="otp_copy_sensitive_clip">Hide OTP in clipboard preview</string>
+    <string name="otp_copy_sensitive_clip_sub">Marks copied codes as sensitive on Android 13+ so popups stay masked.</string>
 
     <!-- Inbox & Search -->
     <string name="search_placeholder">Search messages, banks, OTPs…</string>
@@ -82,4 +95,10 @@
     <string name="notif_action_mark_read">Mark as Read</string>
     <string name="notif_action_copy_otp">Copy OTP %1$s</string>
     <string name="mms_placeholder_body">Multimedia message (MMS) received</string>
+
+    <!-- Status Badges -->
+    <string name="badge_otp">Contains OTP</string>
+    <string name="badge_starred">Starred</string>
+    <string name="badge_reminder">Has reminder</string>
+    <string name="badge_pinned">Pinned</string>
 </resources>

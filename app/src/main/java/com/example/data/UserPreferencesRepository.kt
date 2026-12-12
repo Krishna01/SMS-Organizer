@@ -31,6 +31,8 @@ class UserPreferencesRepository(private val context: Context) {
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val AUTO_DELETE_OTPS = booleanPreferencesKey("auto_delete_otps")
+        val AUTO_MARK_READ_ON_OTP_COPY = booleanPreferencesKey("auto_mark_read_on_otp_copy")
+        val SENSITIVE_OTP_CLIPBOARD = booleanPreferencesKey("sensitive_otp_clipboard")
         val LAST_OTP_SWEEP_TS = longPreferencesKey("last_otp_sweep_ts")
         val LAST_OTP_SWEEP_COUNT = intPreferencesKey("last_otp_sweep_count")
         val SENDER_OVERRIDES_JSON = stringPreferencesKey("sender_overrides_json")
@@ -44,6 +46,8 @@ class UserPreferencesRepository(private val context: Context) {
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.SYSTEM
         val autoDelete = prefs[Keys.AUTO_DELETE_OTPS] ?: false
+        val autoMarkRead = prefs[Keys.AUTO_MARK_READ_ON_OTP_COPY] ?: true
+        val sensitiveClip = prefs[Keys.SENSITIVE_OTP_CLIPBOARD] ?: true
         val lastSweepTs = prefs[Keys.LAST_OTP_SWEEP_TS] ?: 0L
         val lastSweepCount = prefs[Keys.LAST_OTP_SWEEP_COUNT] ?: 0
         val overrides = decodeOverrides(prefs[Keys.SENDER_OVERRIDES_JSON])
@@ -52,6 +56,8 @@ class UserPreferencesRepository(private val context: Context) {
             themePalette = palette,
             themeMode = mode,
             autoDeleteOtpsEnabled = autoDelete,
+            autoMarkReadOnOtpCopy = autoMarkRead,
+            sensitiveOtpClipboard = sensitiveClip,
             lastOtpSweepTimestamp = lastSweepTs,
             lastOtpSweepCount = lastSweepCount,
             senderCategoryOverrides = overrides
@@ -70,6 +76,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoDeleteOtps(enabled: Boolean) {
         context.smsPrefsDataStore.edit { it[Keys.AUTO_DELETE_OTPS] = enabled }
+    }
+
+    suspend fun setAutoMarkReadOnOtpCopy(enabled: Boolean) {
+        context.smsPrefsDataStore.edit { it[Keys.AUTO_MARK_READ_ON_OTP_COPY] = enabled }
+    }
+
+    suspend fun setSensitiveOtpClipboard(enabled: Boolean) {
+        context.smsPrefsDataStore.edit { it[Keys.SENSITIVE_OTP_CLIPBOARD] = enabled }
     }
 
     suspend fun recordOtpSweep(deletedCount: Int, timestamp: Long = System.currentTimeMillis()) {

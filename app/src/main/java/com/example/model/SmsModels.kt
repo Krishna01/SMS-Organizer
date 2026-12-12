@@ -7,6 +7,13 @@ enum class SmsCategory(val label: String) {
     PROMOTIONS("Promotions")
 }
 
+enum class InboxTab(val label: String) {
+    PERSONAL("Personal"),
+    TRANSACTIONS("Transactions"),
+    REMINDERS("Reminders"),
+    PROMOTIONS("Promotions")
+}
+
 enum class SmsDeliveryStatus {
     NONE,
     SENDING,
@@ -46,7 +53,12 @@ data class SmsMessageItem(
     val deliveryStatus: SmsDeliveryStatus,
     val category: SmsCategory,
     val extractedOtp: String? = null,
-    val transactionInfo: TransactionInfo? = null
+    val transactionInfo: TransactionInfo? = null,
+    val isStarred: Boolean = false,
+    val isArchived: Boolean = false,
+    val isDeleted: Boolean = false,
+    val hasReminder: Boolean = false,
+    val hasOtp: Boolean = !extractedOtp.isNullOrBlank()
 )
 
 data class ConversationThread(
@@ -62,7 +74,15 @@ data class ConversationThread(
     val category: SmsCategory,
     val isManualOverride: Boolean,
     val latestOtp: String? = null,
-    val latestTransaction: TransactionInfo? = null
+    val latestTransaction: TransactionInfo? = null,
+    val isPinned: Boolean = false,
+    val pinnedAt: Long = 0L,
+    val isMuted: Boolean = false,
+    val isBlocked: Boolean = false,
+    val isArchived: Boolean = false,
+    val hasOtp: Boolean = false,
+    val hasStarred: Boolean = false,
+    val hasReminder: Boolean = false
 )
 
 data class ContactItem(
@@ -85,10 +105,24 @@ enum class ThemeMode(val displayName: String) {
     DARK("Dark")
 }
 
+data class OtpListItem(
+    val smsId: Long,
+    val threadId: Long,
+    val address: String,
+    val displayName: String,
+    val body: String,
+    val otpCode: String,
+    val timestamp: Long,
+    val isRead: Boolean,
+    val isReplicatedRecord: Boolean = false
+)
+
 data class UserPreferences(
     val themePalette: ThemePalette = ThemePalette.CRISP_EDITORIAL,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val autoDeleteOtpsEnabled: Boolean = false,
+    val autoMarkReadOnOtpCopy: Boolean = true,
+    val sensitiveOtpClipboard: Boolean = true,
     val lastOtpSweepTimestamp: Long = 0L,
     val lastOtpSweepCount: Int = 0,
     val senderCategoryOverrides: Map<String, SmsCategory> = emptyMap()

@@ -3,9 +3,12 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.telephony.SmsMessage
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +24,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -67,7 +69,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +82,9 @@ import com.example.R
 import com.example.model.SmsCategory
 import com.example.model.SmsDeliveryStatus
 import com.example.model.SmsMessageItem
+import com.example.ui.components.MessageDetailsDialog
+import com.example.ui.components.MessageSelectionTopBar
+import com.example.ui.components.MessageStatusBadgesRow
 import com.example.ui.components.OtpCopyPill
 import com.example.ui.components.SenderAvatar
 import com.example.ui.components.SenderCategoryOverrideDialog
@@ -96,11 +104,19 @@ fun ChatDetailScreen(
     onNavigateBack: () -> Unit,
     onSendMessage: (String) -> Unit,
     onRetryMessage: (SmsMessageItem) -> Unit,
-    onCopyOtp: (String) -> Unit,
+    onCopyOtp: (SmsMessageItem) -> Unit,
+    onSoftDeleteMessages: (List<SmsMessageItem>) -> Unit,
+    onCopyMessagesText: (List<SmsMessageItem>) -> Unit,
+    onToggleStarMessages: (List<SmsMessageItem>) -> Unit,
+    onArchiveMessages: (List<SmsMessageItem>) -> Unit,
+    onAddReminderFromMessage: (SmsMessageItem) -> Unit,
+    onForwardMessage: (String) -> Unit,
+    onBlockSender: () -> Unit,
     onSetSenderOverride: (SmsCategory?) -> Unit,
     onDeleteThread: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
     val semantics = LocalSmsSemanticColors.current
 
@@ -108,6 +124,20 @@ fun ChatDetailScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showOverrideDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var selectedMessageIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var detailsMessage by remember { mutableStateOf<SmsMessageItem?>(null) }
+
+    val isSelectionMode = selectedMessageIds.isNotEmpty()
+    val selectedMessages = remember(selectedMessageIds, chatState.messages) {
+        chatState.messages.filter { it.id in selectedMessageIds }
+    }
+    val otpInSelection = remember(selectedMessages) {
+        selectedMessages.firstOrNull { !it.extractedOtp.isNullOrBlank() }
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedMessageIds = emptySet()
+    }
 
     val listState = rememberLazyListState()
     LaunchedEffect(chatState.messages.size) {
@@ -121,131 +151,182 @@ fun ChatDetailScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = cs.surface,
-                    scrolledContainerColor = cs.surfaceContainer
-                ),
-                navigationIcon = {
-                    IconButton(
-                        onClick = onNavigateBack,
-                        modifier = Modifier.testTag("chat_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.navigate_back)
-                        )
+            if (isSelectionMode) {
+                MessageSelectionTopBar(
+                    selectedCount = selectedMessages.size,
+                    allStarred = selectedMessages.isNotEmpty() && selectedMessages.all { it.isStarred },
+                    otpMessage = otpInSelection,
+                    showDetailsAction = selectedMessages.size == 1,
+                    onClearSelection = { selectedMessageIds = emptySet() },
+                    onDelete = {
+                        onSoftDeleteMessages(selectedMessages)
+                        selectedMessageIds = emptySet()
+                    },
+                    onCopy = {
+                        onCopyMessagesText(selectedMessages)
+                        selectedMessageIds = emptySet()
+                    },
+                    onStarToggle = {
+                        onToggleStarMessages(selectedMessages)
+                        selectedMessageIds = emptySet()
+                    },
+                    onMoveTo = {
+                        selectedMessageIds = emptySet()
+                        showOverrideDialog = true
+                    },
+                    onAddReminder = {
+                        selectedMessages.firstOrNull()?.let(onAddReminderFromMessage)
+                        selectedMessageIds = emptySet()
+                    },
+                    onArchive = {
+                        onArchiveMessages(selectedMessages)
+                        selectedMessageIds = emptySet()
+                    },
+                    onForward = {
+                        val forwardText = selectedMessages.sortedBy { it.timestamp }.joinToString("\n\n") { it.body }
+                        selectedMessageIds = emptySet()
+                        onForwardMessage(forwardText)
+                    },
+                    onMessageDetails = {
+                        detailsMessage = selectedMessages.firstOrNull()
+                        selectedMessageIds = emptySet()
+                    },
+                    onCopyOtp = { otpMsg ->
+                        onCopyOtp(otpMsg)
+                        selectedMessageIds = emptySet()
+                    },
+                    onBlockSender = {
+                        selectedMessageIds = emptySet()
+                        onBlockSender()
                     }
-                },
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SenderAvatar(
-                            displayName = chatState.displayName.ifBlank { chatState.address },
-                            category = chatState.category,
-                            size = 38.dp
-                        )
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Text(
-                                text = chatState.displayName.ifBlank { chatState.address },
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (chatState.isSavedContact && chatState.address != chatState.displayName) {
-                                    Text(
-                                        text = chatState.address,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Surface(
-                                    onClick = { showOverrideDialog = true },
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = cs.surfaceContainerHigh,
-                                    modifier = Modifier.testTag("chat_category_chip")
-                                ) {
-                                    Text(
-                                        text = chatState.category.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = cs.primary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                actions = {
-                    Box {
+                )
+            } else {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = cs.surface,
+                        scrolledContainerColor = cs.surfaceContainer
+                    ),
+                    navigationIcon = {
                         IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.testTag("chat_more_button")
+                            onClick = onNavigateBack,
+                            modifier = Modifier.testTag("chat_back_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = stringResource(R.string.more_options)
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.navigate_back)
                             )
                         }
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
+                    },
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.move_category)) },
-                                leadingIcon = { Icon(Icons.Filled.DriveFileMove, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    showOverrideDialog = true
-                                }
+                            SenderAvatar(
+                                displayName = chatState.displayName.ifBlank { chatState.address },
+                                category = chatState.category,
+                                size = 38.dp
                             )
-                            if (chatState.address.any { it.isDigit() }) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.dial_contact)) },
-                                    leadingIcon = { Icon(Icons.Filled.Call, contentDescription = null) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        val dialIntent = Intent(
-                                            Intent.ACTION_DIAL,
-                                            Uri.parse("tel:${Uri.encode(chatState.address)}")
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Text(
+                                    text = chatState.displayName.ifBlank { chatState.address },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (chatState.isSavedContact && chatState.address != chatState.displayName) {
+                                        Text(
+                                            text = chatState.address,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        runCatching { context.startActivity(dialIntent) }
                                     }
+                                    Surface(
+                                        onClick = { showOverrideDialog = true },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = cs.surfaceContainerHigh,
+                                        modifier = Modifier.testTag("chat_category_chip")
+                                    ) {
+                                        Text(
+                                            text = chatState.category.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.primary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    actions = {
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier.testTag("chat_more_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = stringResource(R.string.more_options)
                                 )
                             }
-                            if (chatState.threadId > 0L) {
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false }
+                            ) {
                                 DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = stringResource(R.string.delete_thread),
-                                            color = cs.error
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = cs.error
-                                        )
-                                    },
+                                    text = { Text(stringResource(R.string.move_category)) },
+                                    leadingIcon = { Icon(Icons.Filled.DriveFileMove, contentDescription = null) },
                                     onClick = {
                                         menuExpanded = false
-                                        showDeleteConfirm = true
+                                        showOverrideDialog = true
                                     }
                                 )
+                                if (chatState.address.any { it.isDigit() }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.dial_contact)) },
+                                        leadingIcon = { Icon(Icons.Filled.Call, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            val dialIntent = Intent(
+                                                Intent.ACTION_DIAL,
+                                                Uri.parse("tel:${Uri.encode(chatState.address)}")
+                                            )
+                                            runCatching { context.startActivity(dialIntent) }
+                                        }
+                                    )
+                                }
+                                if (chatState.threadId > 0L) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.delete_thread),
+                                                color = cs.error
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = cs.error
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            showDeleteConfirm = true
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            )
+                )
+            }
         }
     ) { innerPadding ->
         Column(
@@ -301,9 +382,30 @@ fun ChatDetailScreen(
                                 DateDividerPill(label = currentDateLabel)
                             }
 
+                            val isSelected = message.id in selectedMessageIds
                             MessageBubbleItem(
                                 message = message,
-                                onCopyOtp = onCopyOtp,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        selectedMessageIds = if (isSelected) {
+                                            selectedMessageIds - message.id
+                                        } else {
+                                            selectedMessageIds + message.id
+                                        }
+                                    } else if (message.deliveryStatus == SmsDeliveryStatus.FAILED) {
+                                        onRetryMessage(message)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedMessageIds = if (isSelected) {
+                                        selectedMessageIds - message.id
+                                    } else {
+                                        selectedMessageIds + message.id
+                                    }
+                                },
+                                onCopyOtp = { onCopyOtp(message) },
                                 onRetry = { onRetryMessage(message) }
                             )
                         }
@@ -311,7 +413,6 @@ fun ChatDetailScreen(
                 }
             }
 
-            // Sticky Bottom Composer with live SMS segment counter
             Surface(
                 color = cs.surface,
                 tonalElevation = 3.dp,
@@ -411,12 +512,20 @@ fun ChatDetailScreen(
         )
     }
 
+    detailsMessage?.let { msg ->
+        MessageDetailsDialog(
+            message = msg,
+            senderDisplayName = chatState.displayName.ifBlank { chatState.address },
+            onDismiss = { detailsMessage = null }
+        )
+    }
+
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete conversation?") },
+            title = { Text("Move conversation to Deleted?") },
             text = {
-                Text("All messages in this thread with ${chatState.displayName} will be permanently removed from your device.")
+                Text("Messages in this conversation with ${chatState.displayName} will be moved to Deleted and can be restored anytime.")
             },
             confirmButton = {
                 TextButton(
@@ -459,10 +568,14 @@ private fun DateDividerPill(label: String) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubbleItem(
     message: SmsMessageItem,
-    onCopyOtp: (String) -> Unit,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onCopyOtp: () -> Unit,
     onRetry: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -478,20 +591,30 @@ private fun MessageBubbleItem(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (isSelected) cs.primaryContainer.copy(alpha = 0.45f)
+                else androidx.compose.ui.graphics.Color.Transparent
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(horizontal = 4.dp, vertical = 3.dp),
         horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
     ) {
         Surface(
             shape = bubbleShape,
             color = bubbleBg,
-            border = if (isOutgoing) null else BorderStroke(1.dp, semantics.cardBorder),
+            border = when {
+                isSelected -> BorderStroke(2.dp, cs.primary)
+                !isOutgoing -> BorderStroke(1.dp, semantics.cardBorder)
+                else -> null
+            },
             modifier = Modifier
                 .widthIn(max = 320.dp)
-                .then(
-                    if (message.deliveryStatus == SmsDeliveryStatus.FAILED) {
-                        Modifier.clickable(onClick = onRetry)
-                    } else Modifier
-                )
                 .testTag("message_bubble_${message.id}")
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -510,7 +633,7 @@ private fun MessageBubbleItem(
                     Spacer(modifier = Modifier.height(10.dp))
                     OtpCopyPill(
                         otpCode = message.extractedOtp,
-                        onCopy = { onCopyOtp(message.extractedOtp) },
+                        onCopy = onCopyOtp,
                         testTag = "bubble_copy_otp_${message.id}"
                     )
                 }
@@ -520,8 +643,15 @@ private fun MessageBubbleItem(
                 Row(
                     modifier = Modifier.align(Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    MessageStatusBadgesRow(
+                        hasOtp = message.hasOtp,
+                        isStarred = message.isStarred,
+                        hasReminder = message.hasReminder,
+                        messageId = message.id,
+                        isOnOutgoingBubble = isOutgoing
+                    )
                     Text(
                         text = formatBubbleTime(message.timestamp),
                         style = TimestampMonoStyle,

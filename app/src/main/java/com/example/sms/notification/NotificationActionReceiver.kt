@@ -7,9 +7,11 @@ import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
 import com.example.R
 import com.example.data.SmsRepository
+import com.example.data.UserPreferencesRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class NotificationActionReceiver : BroadcastReceiver() {
 
@@ -22,21 +24,31 @@ class NotificationActionReceiver : BroadcastReceiver() {
         when (action) {
             ACTION_COPY_OTP -> {
                 val otp = intent.getStringExtra(EXTRA_OTP_CODE).orEmpty()
-                if (otp.isNotBlank()) {
-                    SmsNotificationHelper.copyOtpToClipboard(context, otp)
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.otp_copied_toast, otp),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
                 val pendingResult = goAsync()
+                val appContext = context.applicationContext
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        SmsRepository(context.applicationContext).markMessageAsReadSync(messageId, threadId)
+                        val prefs = UserPreferencesRepository(appContext).getCurrentPreferences()
+                        if (otp.isNotBlank()) {
+                            withContext(Dispatchers.Main) {
+                                SmsNotificationHelper.copyOtpToClipboard(
+                                    context = appContext,
+                                    otp = otp,
+                                    markSensitive = prefs.sensitiveOtpClipboard
+                                )
+                                Toast.makeText(
+                                    appContext,
+                                    appContext.getString(R.string.otp_copied_toast, otp),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                        if (prefs.autoMarkReadOnOtpCopy) {
+                            SmsRepository(appContext).markMessageAsReadSync(messageId, threadId)
+                        }
                     } finally {
                         if (notificationId >= 0) {
-                            NotificationManagerCompat.from(context).cancel(notificationId)
+                            NotificationManagerCompat.from(appContext).cancel(notificationId)
                         }
                         pendingResult.finish()
                     }

@@ -20,3 +20,21 @@ data class ComposeRoute(
 
 @Serializable
 data object SettingsRoute
+
+@Serializable
+data object ManageOtpsRoute
+
+@Serializable
+data object StarredRoute
+
+@Serializable
+data object ArchivedRoute
+
+@Serializable
+data object BackupRoute
+
+@Serializable
+data object DeletedRoute
+
+@Serializable
+data object BlockedRoute
