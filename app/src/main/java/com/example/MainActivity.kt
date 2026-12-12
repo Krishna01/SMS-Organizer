@@ -32,13 +32,21 @@ import com.example.ui.navigation.ComposeRoute
 import com.example.ui.navigation.DeletedRoute
 import com.example.ui.navigation.InboxRoute
 import com.example.ui.navigation.ManageOtpsRoute
+import com.example.ui.navigation.SettingsAboutRoute
+import com.example.ui.navigation.SettingsAppearanceRoute
+import com.example.ui.navigation.SettingsCategoryOverridesRoute
+import com.example.ui.navigation.SettingsDefaultSmsRoute
 import com.example.ui.navigation.SettingsRoute
 import com.example.ui.navigation.StarredRoute
+import com.example.ui.screens.AboutSettingsScreen
+import com.example.ui.screens.AppearanceSettingsScreen
 import com.example.ui.screens.ArchivedScreen
 import com.example.ui.screens.BackupRestoreScreen
 import com.example.ui.screens.BlockedScreen
+import com.example.ui.screens.CategoryOverridesSettingsScreen
 import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.ComposeNewScreen
+import com.example.ui.screens.DefaultSmsPermissionsScreen
 import com.example.ui.screens.DeletedMessagesScreen
 import com.example.ui.screens.InboxScreen
 import com.example.ui.screens.ManageOtpsScreen
@@ -240,7 +248,7 @@ private fun SmsManagerAppContent(
                 snackbarHostState = snackbarHostState,
                 onSelectTab = viewModel::selectTab,
                 onSearchQueryChange = viewModel::updateSearchQuery,
-                onSearchCategoryFilterChange = viewModel::updateSearchCategoryFilter,
+                onUnreadOnlyFilterChange = viewModel::setUnreadOnlyFilter,
                 onOpenThread = { thread ->
                     navController.navigate(
                         ChatRoute(
@@ -271,12 +279,13 @@ private fun SmsManagerAppContent(
                 onOpenSettings = { navController.navigate(SettingsRoute) },
                 onOpenStarred = { navController.navigate(StarredRoute) },
                 onOpenArchived = { navController.navigate(ArchivedRoute) },
-                onOpenBackup = { navController.navigate(BackupRoute) },
                 onOpenDeleted = { navController.navigate(DeletedRoute) },
-                onScanReminders = { viewModel.scanExistingSmsForReminders(showFeedback = true) },
+                onScanReminders = {
+                    viewModel.scanExistingSmsForReminders(showFeedback = true, restoreIgnored = true)
+                },
                 onMarkReminderCompleted = viewModel::markReminderCompleted,
                 onSnoozeReminder = viewModel::snoozeReminder,
-                onDeleteReminder = viewModel::deleteReminder,
+                onIgnoreReminder = viewModel::ignoreReminder,
                 onOpenReminderSourceThread = { threadId, address ->
                     if (threadId > 0L || address.isNotBlank()) {
                         navController.navigate(ChatRoute(threadId = threadId, address = address))
@@ -416,12 +425,25 @@ private fun SmsManagerAppContent(
             SettingsScreen(
                 uiState = uiState,
                 blockedCount = collections.blockedSenders.size,
+                mutedCount = collections.mutedSenders.size,
+                snackbarHostState = snackbarHostState,
+                onNavigateBack = { navController.popBackStack() },
+                onOpenDefaultSmsPermissions = { navController.navigate(SettingsDefaultSmsRoute) },
+                onOpenAppearance = { navController.navigate(SettingsAppearanceRoute) },
+                onOpenManageOtps = { navController.navigate(ManageOtpsRoute) },
+                onOpenBackup = { navController.navigate(BackupRoute) },
+                onOpenBlocked = { navController.navigate(BlockedRoute) },
+                onOpenCategoryOverrides = { navController.navigate(SettingsCategoryOverridesRoute) },
+                onOpenAbout = { navController.navigate(SettingsAboutRoute) }
+            )
+        }
+
+        composable<SettingsDefaultSmsRoute> {
+            DefaultSmsPermissionsScreen(
+                uiState = uiState,
                 mutedSenders = collections.mutedSenders,
                 snackbarHostState = snackbarHostState,
                 onNavigateBack = { navController.popBackStack() },
-                onOpenManageOtps = { navController.navigate(ManageOtpsRoute) },
-                onOpenBlocked = { navController.navigate(BlockedRoute) },
-                onUnmuteSender = viewModel::unmuteSender,
                 onRequestDefaultSms = {
                     val intent = DefaultSmsRoleHelper.createRequestDefaultSmsIntent(context)
                     defaultSmsRoleLauncher.launch(intent)
@@ -429,11 +451,35 @@ private fun SmsManagerAppContent(
                 onRequestPermissions = {
                     permissionLauncher.launch(DefaultSmsRoleHelper.requiredRuntimePermissions())
                 },
-                onSelectThemePalette = viewModel::setThemePalette,
+                onUnmuteSender = viewModel::unmuteSender
+            )
+        }
+
+        composable<SettingsAppearanceRoute> {
+            AppearanceSettingsScreen(
+                selectedMode = uiState.preferences.themeMode,
+                selectedPalette = uiState.preferences.themePalette,
+                snackbarHostState = snackbarHostState,
+                onNavigateBack = { navController.popBackStack() },
                 onSelectThemeMode = viewModel::setThemeMode,
+                onSelectThemePalette = viewModel::setThemePalette
+            )
+        }
+
+        composable<SettingsCategoryOverridesRoute> {
+            CategoryOverridesSettingsScreen(
+                overrides = uiState.preferences.senderCategoryOverrides,
+                snackbarHostState = snackbarHostState,
+                onNavigateBack = { navController.popBackStack() },
                 onResetSenderOverride = { normalized ->
                     viewModel.setSenderCategoryOverride(normalized, null)
                 }
+            )
+        }
+
+        composable<SettingsAboutRoute> {
+            AboutSettingsScreen(
+                onNavigateBack = { navController.popBackStack() }
             )
         }
 

@@ -97,6 +97,7 @@ data class ReminderBackupDto(
     val journeyTimeDisplay: String? = null,
     val dueTimestamp: Long,
     val isCompleted: Boolean = false,
+    val isIgnored: Boolean = false,
     val snoozedUntil: Long = 0L,
     val lastNotifiedAt: Long = 0L,
     val createdAt: Long = 0L,
@@ -259,6 +260,7 @@ class BackupRestoreManager(
                     journeyTimeDisplay = it.journeyTimeDisplay,
                     dueTimestamp = it.dueTimestamp,
                     isCompleted = it.isCompleted,
+                    isIgnored = it.isIgnored,
                     snoozedUntil = it.snoozedUntil,
                     lastNotifiedAt = it.lastNotifiedAt,
                     createdAt = it.createdAt,
@@ -364,7 +366,7 @@ class BackupRestoreManager(
             mutedCount = payload.senderMeta.count { it.isMuted && !it.isBlocked },
             deletedCount = payload.messageMeta.count { it.isDeleted },
             reminderCount = payload.reminders.size,
-            activeReminderCount = payload.reminders.count { !it.isCompleted },
+            activeReminderCount = payload.reminders.count { !it.isCompleted && !it.isIgnored },
             otpRecordCount = payload.otpRecords.size,
             labelOverrideCount = payload.settings.senderCategoryOverrides.size,
             smsMessageCount = payload.smsMessages.size
@@ -478,6 +480,7 @@ class BackupRestoreManager(
                         journeyTimeDisplay = it.journeyTimeDisplay,
                         dueTimestamp = it.dueTimestamp,
                         isCompleted = it.isCompleted,
+                        isIgnored = it.isIgnored,
                         snoozedUntil = it.snoozedUntil,
                         lastNotifiedAt = it.lastNotifiedAt,
                         createdAt = it.createdAt,
@@ -490,6 +493,7 @@ class BackupRestoreManager(
                     val latest = group.maxBy { it.createdAt }
                     latest.copy(
                         isCompleted = group.any { it.isCompleted },
+                        isIgnored = latest.isIgnored,
                         snoozedUntil = group.maxOf { it.snoozedUntil },
                         lastNotifiedAt = group.maxOf { it.lastNotifiedAt }
                     )
@@ -543,7 +547,7 @@ class BackupRestoreManager(
             onProgress(0.52f, "Rescheduling active reminder alerts...")
             runCatching {
                 database.reminderDao().getAllSync()
-                    .filter { !it.isCompleted }
+                    .filter { !it.isCompleted && !it.isIgnored }
                     .forEach { reminder ->
                         ReminderNotificationScheduler.scheduleForReminder(
                             context = context,

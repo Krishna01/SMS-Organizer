@@ -194,6 +194,68 @@ class ReminderDeduplicationTest {
     }
 
     @Test
+    fun ignoredReminder_preservesIgnoredOnDuplicate_andUnignoresOnScanWithoutDuplicates() = runTest {
+        val dao = db.reminderDao()
+        val due = dateMillis(2026, 12, 26, 9, 0)
+
+        val (id1, inserted1) = dao.upsertDeduplicated(
+            ReminderEntity(
+                smsId = 401L,
+                threadId = 4L,
+                address = "VM-HDFCBK",
+                displayName = "HDFC Bank",
+                type = ReminderType.BILL_CREDIT_CARD.code,
+                title = "HDFC Credit Card Bill",
+                amountDisplay = "₹14,200",
+                dueTimestamp = due
+            )
+        )
+        assertTrue(inserted1)
+        dao.setIgnored(id1, true)
+        assertTrue(dao.getById(id1)!!.isIgnored)
+
+        // Incoming duplicate SMS while ignored must NOT create duplicate and must keep isIgnored = true
+        val (id2, inserted2) = dao.upsertDeduplicated(
+            ReminderEntity(
+                smsId = 402L,
+                threadId = 4L,
+                address = "AD-HDFCBK",
+                displayName = "HDFC Bank",
+                type = ReminderType.BILL_CREDIT_CARD.code,
+                title = "HDFC Credit Card Bill",
+                amountDisplay = "₹14,200",
+                dueTimestamp = due
+            )
+        )
+        assertFalse(inserted2)
+        assertEquals(id1, id2)
+        assertTrue(dao.getById(id1)!!.isIgnored)
+        assertEquals(1, dao.getAllSync().size)
+
+        // Tapping "Scan SMS" clears isIgnored and then re-scans SMS using the same dedupeKey
+        val unignoredCount = dao.clearAllIgnored()
+        assertEquals(1, unignoredCount)
+        assertFalse(dao.getById(id1)!!.isIgnored)
+
+        val (id3, inserted3) = dao.upsertDeduplicated(
+            ReminderEntity(
+                smsId = 401L,
+                threadId = 4L,
+                address = "VM-HDFCBK",
+                displayName = "HDFC Bank",
+                type = ReminderType.BILL_CREDIT_CARD.code,
+                title = "HDFC Credit Card Bill",
+                amountDisplay = "₹14,200",
+                dueTimestamp = due
+            )
+        )
+        assertFalse(inserted3)
+        assertEquals(id1, id3)
+        assertEquals(1, dao.getAllSync().size)
+        assertFalse(dao.getById(id1)!!.isIgnored)
+    }
+
+    @Test
     fun migration3To4RemovesExistingDuplicatesAndCreatesUniqueIndex() = runTest {
         val dbName = "migration_3_4_test.db"
         context.deleteDatabase(dbName)
@@ -244,26 +306,29 @@ class ReminderDeduplicationTest {
         openHelper.writableDatabase.close()
         openHelper.close()
 
-        // 2. Open with Room at version 4 using MIGRATION_3_4
+        // 2. Open with Room at version 5 using MIGRATION_3_4 and MIGRATION_4_5
         val migratedDb = Room.databaseBuilder(context, SmsManagerDatabase::class.java, dbName)
             .addMigrations(
                 SmsManagerDatabase.MIGRATION_1_2,
                 SmsManagerDatabase.MIGRATION_2_3,
-                SmsManagerDatabase.MIGRATION_3_4
+                SmsManagerDatabase.MIGRATION_3_4,
+                SmsManagerDatabase.MIGRATION_4_5
             )
             .allowMainThreadQueries()
             .build()
 
         try {
             val rows = migratedDb.reminderDao().getAllSync()
-            assertEquals("Expected 2 deduplicated reminders after MIGRATION_3_4", 2, rows.size)
+            assertEquals("Expected 2 deduplicated reminders after MIGRATION_3_4 + MIGRATION_4_5", 2, rows.size)
 
             val trainRow = rows.first { it.pnr == "9876543210" }
             assertTrue("Completed duplicate must survive migration", trainRow.isCompleted)
+            assertFalse("isIgnored must default to false on MIGRATION_4_5", trainRow.isIgnored)
             assertEquals("PNR:9876543210", trainRow.dedupeKey)
 
             val billRow = rows.first { it.type == ReminderType.BILL_ELECTRICITY.code }
             assertEquals(21L, billRow.smsId)
+            assertFalse("isIgnored must default to false on MIGRATION_4_5", billRow.isIgnored)
             assertTrue(billRow.dedupeKey.startsWith("BILL_ELECTRICITY|bescom|2026-12-22|1200"))
         } finally {
             migratedDb.close()

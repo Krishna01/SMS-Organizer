@@ -114,7 +114,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                                 )
                             )
                             val savedReminder = reminderDao.getById(reminderId)
-                            if (savedReminder != null && !savedReminder.isCompleted) {
+                            if (savedReminder != null && !savedReminder.isCompleted && !savedReminder.isIgnored) {
                                 com.example.sms.worker.ReminderNotificationScheduler.scheduleForReminder(
                                     context = appContext,
                                     reminder = savedReminder

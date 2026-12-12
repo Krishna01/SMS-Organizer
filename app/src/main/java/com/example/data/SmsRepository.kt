@@ -137,6 +137,8 @@ class SmsRepository(private val context: Context) {
         otpSmsIds: Set<Long> = emptySet(),
         reminderSmsIds: Set<Long> = emptySet(),
         reminderThreadIds: Set<Long> = emptySet(),
+        localReadTimestamps: Map<Long, Long> = emptyMap(),
+        localUnreadThreadIds: Set<Long> = emptySet(),
         includeHidden: Boolean = false
     ): List<ConversationThread> = withContext(Dispatchers.IO) {
         if (!DefaultSmsRoleHelper.hasReadSmsPermission(context)) {
@@ -208,7 +210,9 @@ class SmsRepository(private val context: Context) {
 
                     val body = cursor.getString(bodyIdx).orEmpty()
                     val timestamp = cursor.getLong(dateIdx)
-                    val isRead = cursor.getInt(readIdx) == 1
+                    val providerRead = cursor.getInt(readIdx) == 1
+                    val localReadThrough = localReadTimestamps[threadId]
+                    val isRead = providerRead || (localReadThrough != null && timestamp <= localReadThrough)
                     val type = cursor.getInt(typeIdx)
                     val isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX
 
@@ -264,6 +268,11 @@ class SmsRepository(private val context: Context) {
         threadMap.values.map { acc ->
             val (displayName, isSavedContact) = resolveContactInfo(acc.address)
             val senderMeta = senderMetaByNormalized[acc.normalizedAddress]
+            val finalUnreadCount = if (acc.threadId in localUnreadThreadIds) {
+                maxOf(acc.unreadCount, 1)
+            } else {
+                acc.unreadCount
+            }
             ConversationThread(
                 threadId = acc.threadId,
                 address = acc.address,
@@ -272,7 +281,7 @@ class SmsRepository(private val context: Context) {
                 isSavedContact = isSavedContact,
                 latestSnippet = acc.latestBody.replace('\n', ' ').trim(),
                 timestamp = acc.latestTimestamp,
-                unreadCount = acc.unreadCount,
+                unreadCount = finalUnreadCount,
                 messageCount = acc.messageCount,
                 category = acc.latestCategory ?: SmsCategory.PERSONAL,
                 isManualOverride = acc.isManualOverride,
@@ -677,12 +686,28 @@ class SmsRepository(private val context: Context) {
         var anyOk = false
         threadIds.filter { it > 0L }.forEach { threadId ->
             val updated = runCatching {
-                context.contentResolver.update(
-                    Telephony.Sms.CONTENT_URI,
-                    values,
-                    "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.TYPE} = ?",
-                    arrayOf(threadId.toString(), Telephony.Sms.MESSAGE_TYPE_INBOX.toString())
-                )
+                if (read) {
+                    val countAll = context.contentResolver.update(
+                        Telephony.Sms.CONTENT_URI,
+                        values,
+                        "${Telephony.Sms.THREAD_ID} = ? AND (${Telephony.Sms.READ} = 0 OR ${Telephony.Sms.SEEN} = 0)",
+                        arrayOf(threadId.toString())
+                    )
+                    val countInbox = context.contentResolver.update(
+                        Telephony.Sms.Inbox.CONTENT_URI,
+                        values,
+                        "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.READ} = 0",
+                        arrayOf(threadId.toString())
+                    )
+                    maxOf(countAll, countInbox)
+                } else {
+                    context.contentResolver.update(
+                        Telephony.Sms.CONTENT_URI,
+                        values,
+                        "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.TYPE} = ?",
+                        arrayOf(threadId.toString(), Telephony.Sms.MESSAGE_TYPE_INBOX.toString())
+                    )
+                }
             }.getOrDefault(-1)
             if (updated >= 0) anyOk = true
         }

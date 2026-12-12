@@ -38,3 +38,15 @@ data object DeletedRoute
 
 @Serializable
 data object BlockedRoute
+
+@Serializable
+data object SettingsDefaultSmsRoute
+
+@Serializable
+data object SettingsAppearanceRoute
+
+@Serializable
+data object SettingsCategoryOverridesRoute
+
+@Serializable
+data object SettingsAboutRoute

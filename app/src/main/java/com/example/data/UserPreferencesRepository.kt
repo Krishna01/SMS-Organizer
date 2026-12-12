@@ -38,6 +38,8 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_BACKUP_TS = longPreferencesKey("last_backup_ts")
         val LAST_BACKUP_SUMMARY = stringPreferencesKey("last_backup_summary")
         val SENDER_OVERRIDES_JSON = stringPreferencesKey("sender_overrides_json")
+        val LOCAL_READ_TIMESTAMPS_JSON = stringPreferencesKey("local_read_timestamps_json")
+        val LOCAL_UNREAD_THREAD_IDS_JSON = stringPreferencesKey("local_unread_thread_ids_json")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.smsPrefsDataStore.data.map { prefs ->
@@ -55,6 +57,8 @@ class UserPreferencesRepository(private val context: Context) {
         val lastBackupTs = prefs[Keys.LAST_BACKUP_TS] ?: 0L
         val lastBackupSummary = prefs[Keys.LAST_BACKUP_SUMMARY].orEmpty()
         val overrides = decodeOverrides(prefs[Keys.SENDER_OVERRIDES_JSON])
+        val localReadTimestamps = decodeLongMap(prefs[Keys.LOCAL_READ_TIMESTAMPS_JSON])
+        val localUnreadThreadIds = decodeLongSet(prefs[Keys.LOCAL_UNREAD_THREAD_IDS_JSON])
 
         UserPreferences(
             themePalette = palette,
@@ -66,7 +70,9 @@ class UserPreferencesRepository(private val context: Context) {
             lastOtpSweepCount = lastSweepCount,
             lastBackupTimestamp = lastBackupTs,
             lastBackupSummary = lastBackupSummary,
-            senderCategoryOverrides = overrides
+            senderCategoryOverrides = overrides,
+            localReadTimestamps = localReadTimestamps,
+            localUnreadThreadIds = localUnreadThreadIds
         )
     }
 
@@ -150,6 +156,41 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun markThreadsLocallyRead(threadTimestamps: Map<Long, Long>) {
+        val valid = threadTimestamps.filterKeys { it > 0L }
+        if (valid.isEmpty()) return
+        context.smsPrefsDataStore.edit { prefs ->
+            val currentRead = decodeLongMap(prefs[Keys.LOCAL_READ_TIMESTAMPS_JSON]).toMutableMap()
+            val currentUnread = decodeLongSet(prefs[Keys.LOCAL_UNREAD_THREAD_IDS_JSON]).toMutableSet()
+            valid.forEach { (threadId, ts) ->
+                val prev = currentRead[threadId] ?: 0L
+                currentRead[threadId] = maxOf(prev, ts)
+                currentUnread.remove(threadId)
+            }
+            prefs[Keys.LOCAL_READ_TIMESTAMPS_JSON] = json.encodeToString(
+                currentRead.mapKeys { it.key.toString() }
+            )
+            prefs[Keys.LOCAL_UNREAD_THREAD_IDS_JSON] = json.encodeToString(currentUnread.toList())
+        }
+    }
+
+    suspend fun markThreadsLocallyUnread(threadIds: Collection<Long>) {
+        val valid = threadIds.filter { it > 0L }.toSet()
+        if (valid.isEmpty()) return
+        context.smsPrefsDataStore.edit { prefs ->
+            val currentRead = decodeLongMap(prefs[Keys.LOCAL_READ_TIMESTAMPS_JSON]).toMutableMap()
+            val currentUnread = decodeLongSet(prefs[Keys.LOCAL_UNREAD_THREAD_IDS_JSON]).toMutableSet()
+            valid.forEach { threadId ->
+                currentRead.remove(threadId)
+                currentUnread.add(threadId)
+            }
+            prefs[Keys.LOCAL_READ_TIMESTAMPS_JSON] = json.encodeToString(
+                currentRead.mapKeys { it.key.toString() }
+            )
+            prefs[Keys.LOCAL_UNREAD_THREAD_IDS_JSON] = json.encodeToString(currentUnread.toList())
+        }
+    }
+
     private fun decodeOverrides(raw: String?): Map<String, SmsCategory> {
         if (raw.isNullOrBlank()) return emptyMap()
         return runCatching {
@@ -158,5 +199,20 @@ class UserPreferencesRepository(private val context: Context) {
                 runCatching { SmsCategory.valueOf(catName) }.getOrNull()?.let { address to it }
             }.toMap()
         }.getOrDefault(emptyMap())
+    }
+
+    private fun decodeLongMap(raw: String?): Map<Long, Long> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val map = json.decodeFromString<Map<String, Long>>(raw)
+            map.mapNotNull { (k, v) -> k.toLongOrNull()?.let { it to v } }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun decodeLongSet(raw: String?): Set<Long> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return runCatching {
+            json.decodeFromString<List<Long>>(raw).toSet()
+        }.getOrDefault(emptySet())
     }
 }

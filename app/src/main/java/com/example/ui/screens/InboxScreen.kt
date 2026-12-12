@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -26,23 +25,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -53,7 +47,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +57,9 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -71,19 +67,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
@@ -93,7 +92,6 @@ import com.example.R
 import com.example.data.local.ReminderEntity
 import com.example.model.ConversationThread
 import com.example.model.InboxTab
-import com.example.model.SearchCategoryFilter
 import com.example.model.SmsCategory
 import com.example.ui.components.CategoryEmptyState
 import com.example.ui.components.ConversationStatusBadgesRow
@@ -117,7 +115,7 @@ fun InboxScreen(
     snackbarHostState: SnackbarHostState,
     onSelectTab: (InboxTab) -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onSearchCategoryFilterChange: (SearchCategoryFilter) -> Unit,
+    onUnreadOnlyFilterChange: (Boolean) -> Unit,
     onOpenThread: (ConversationThread) -> Unit,
     onCopyOtp: (String, ConversationThread) -> Unit,
     onPinToggleSenders: (List<ConversationThread>) -> Unit,
@@ -131,12 +129,11 @@ fun InboxScreen(
     onOpenSettings: () -> Unit,
     onOpenStarred: () -> Unit,
     onOpenArchived: () -> Unit,
-    onOpenBackup: () -> Unit,
     onOpenDeleted: () -> Unit,
     onScanReminders: () -> Unit,
     onMarkReminderCompleted: (ReminderEntity, Boolean) -> Unit,
     onSnoozeReminder: (ReminderEntity, Long) -> Unit,
-    onDeleteReminder: (ReminderEntity) -> Unit,
+    onIgnoreReminder: (ReminderEntity) -> Unit,
     onOpenReminderSourceThread: (Long, String) -> Unit,
     onRequestPermissions: () -> Unit,
     onRequestDefaultSms: () -> Unit,
@@ -146,10 +143,16 @@ fun InboxScreen(
     var selectedThreadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var pendingBlockThreads by remember { mutableStateOf<List<ConversationThread>>(emptyList()) }
     var pendingMoveThreads by remember { mutableStateOf<List<ConversationThread>>(emptyList()) }
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    val showSearchField = isSearchExpanded || uiState.searchQuery.isNotBlank()
     val isSelectionMode = selectedThreadIds.isNotEmpty()
 
     BackHandler(enabled = isSelectionMode) {
         selectedThreadIds = emptySet()
+    }
+    BackHandler(enabled = !isSelectionMode && showSearchField) {
+        isSearchExpanded = false
+        onSearchQueryChange("")
     }
 
     val visibleThreads = uiState.visibleThreads
@@ -174,10 +177,14 @@ fun InboxScreen(
                     InboxTab.entries.forEach { tab ->
                         val unread = uiState.unreadCountByTab[tab] ?: 0
                         NavigationRailItem(
-                            selected = uiState.selectedTab == tab,
+                            selected = tab != InboxTab.SETTINGS && uiState.selectedTab == tab,
                             onClick = {
                                 selectedThreadIds = emptySet()
-                                onSelectTab(tab)
+                                if (tab == InboxTab.SETTINGS) {
+                                    onOpenSettings()
+                                } else {
+                                    onSelectTab(tab)
+                                }
                             },
                             icon = { InboxTabBadgeIcon(tab = tab, badgeCount = unread) },
                             label = { Text(tab.label, maxLines = 1) },
@@ -221,10 +228,14 @@ fun InboxScreen(
                             InboxTab.entries.forEach { tab ->
                                 val unread = uiState.unreadCountByTab[tab] ?: 0
                                 NavigationBarItem(
-                                    selected = uiState.selectedTab == tab,
+                                    selected = tab != InboxTab.SETTINGS && uiState.selectedTab == tab,
                                     onClick = {
                                         selectedThreadIds = emptySet()
-                                        onSelectTab(tab)
+                                        if (tab == InboxTab.SETTINGS) {
+                                            onOpenSettings()
+                                        } else {
+                                            onSelectTab(tab)
+                                        }
                                     },
                                     icon = { InboxTabBadgeIcon(tab = tab, badgeCount = unread) },
                                     label = {
@@ -295,15 +306,41 @@ fun InboxScreen(
                     } else {
                         InboxTopHeader(
                             searchQuery = uiState.searchQuery,
-                            searchCategoryFilter = uiState.searchCategoryFilter,
+                            isSearchOpen = showSearchField,
+                            onOpenSearch = { isSearchExpanded = true },
+                            onCloseSearch = {
+                                isSearchExpanded = false
+                                onSearchQueryChange("")
+                            },
                             onSearchQueryChange = onSearchQueryChange,
-                            onSearchCategoryFilterChange = onSearchCategoryFilterChange,
-                            onOpenSettings = onOpenSettings,
                             onOpenStarred = onOpenStarred,
                             onOpenArchived = onOpenArchived,
-                            onOpenBackup = onOpenBackup,
                             onOpenDeleted = onOpenDeleted,
-                            showSearch = uiState.hasReadSmsPermission
+                            showSearchAction = uiState.hasReadSmsPermission
+                        )
+                    }
+
+                    val showUnreadToggle = uiState.hasReadSmsPermission &&
+                        !isSelectionMode &&
+                        (
+                            uiState.isSearchActive ||
+                                uiState.selectedTab in setOf(
+                                    InboxTab.PERSONAL,
+                                    InboxTab.TRANSACTIONS,
+                                    InboxTab.PROMOTIONS
+                                )
+                            )
+
+                    if (showUnreadToggle) {
+                        val unreadBadgeCount = if (uiState.isSearchActive) {
+                            uiState.allThreads.sumOf { it.unreadCount }
+                        } else {
+                            uiState.unreadCountByTab[uiState.selectedTab] ?: 0
+                        }
+                        InboxAllUnreadFilterBar(
+                            unreadOnly = uiState.unreadOnlyFilter,
+                            unreadCount = unreadBadgeCount,
+                            onSelectUnreadOnly = onUnreadOnlyFilterChange
                         )
                     }
 
@@ -320,7 +357,7 @@ fun InboxScreen(
                             onScanSms = onScanReminders,
                             onMarkCompleted = onMarkReminderCompleted,
                             onSnooze = onSnoozeReminder,
-                            onDelete = onDeleteReminder,
+                            onIgnore = onIgnoreReminder,
                             onOpenSourceThread = onOpenReminderSourceThread,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -346,13 +383,9 @@ fun InboxScreen(
 
                             if (uiState.isSearchActive) {
                                 item(key = "search_summary") {
-                                    val scopeText = if (uiState.searchCategoryFilter == SearchCategoryFilter.ALL) {
-                                        "across all categories"
-                                    } else {
-                                        "in ${uiState.searchCategoryFilter.label}"
-                                    }
+                                    val unreadPrefix = if (uiState.unreadOnlyFilter) "unread " else ""
                                     Text(
-                                        text = "${visibleThreads.size} matching conversation${if (visibleThreads.size == 1) "" else "s"} $scopeText",
+                                        text = "${visibleThreads.size} ${unreadPrefix}matching conversation${if (visibleThreads.size == 1) "" else "s"} across all categories",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier
@@ -378,16 +411,27 @@ fun InboxScreen(
                                 }
                             } else if (visibleThreads.isEmpty()) {
                                 item(key = "empty") {
-                                    val emptyCategory = uiState.searchCategoryFilter.category ?: when (uiState.selectedTab) {
-                                        InboxTab.PERSONAL -> SmsCategory.PERSONAL
-                                        InboxTab.TRANSACTIONS -> SmsCategory.TRANSACTIONS
-                                        InboxTab.PROMOTIONS -> SmsCategory.PROMOTIONS
-                                        InboxTab.REMINDERS -> SmsCategory.PERSONAL
+                                    if (uiState.unreadOnlyFilter) {
+                                        UnreadEmptyState(
+                                            tabLabel = if (uiState.isSearchActive) {
+                                                "results for \"${uiState.searchQuery.trim()}\""
+                                            } else {
+                                                uiState.selectedTab.label
+                                            },
+                                            onShowAll = { onUnreadOnlyFilterChange(false) }
+                                        )
+                                    } else {
+                                        val emptyCategory = when (uiState.selectedTab) {
+                                            InboxTab.PERSONAL -> SmsCategory.PERSONAL
+                                            InboxTab.TRANSACTIONS -> SmsCategory.TRANSACTIONS
+                                            InboxTab.PROMOTIONS -> SmsCategory.PROMOTIONS
+                                            InboxTab.REMINDERS, InboxTab.SETTINGS -> SmsCategory.PERSONAL
+                                        }
+                                        CategoryEmptyState(
+                                            category = emptyCategory,
+                                            searchQuery = uiState.searchQuery
+                                        )
                                     }
-                                    CategoryEmptyState(
-                                        category = emptyCategory,
-                                        searchQuery = uiState.searchQuery
-                                    )
                                 }
                             } else {
                                 items(
@@ -506,6 +550,85 @@ fun InboxScreen(
 }
 
 @Composable
+private fun InboxAllUnreadFilterBar(
+    unreadOnly: Boolean,
+    unreadCount: Int,
+    onSelectUnreadOnly: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier.testTag("inbox_unread_segmented_toggle")
+        ) {
+            SegmentedButton(
+                selected = !unreadOnly,
+                onClick = { onSelectUnreadOnly(false) },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                icon = {},
+                modifier = Modifier.testTag("inbox_filter_all")
+            ) {
+                Text(
+                    text = "All",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1
+                )
+            }
+            SegmentedButton(
+                selected = unreadOnly,
+                onClick = { onSelectUnreadOnly(true) },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                icon = {},
+                modifier = Modifier.testTag("inbox_filter_unread")
+            ) {
+                val label = if (unreadCount > 0) "Unread ($unreadCount)" else "Unread"
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnreadEmptyState(
+    tabLabel: String,
+    onShowAll: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "All caught up",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = cs.onSurface
+        )
+        Text(
+            text = "No unread conversations in $tabLabel.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = cs.onSurfaceVariant
+        )
+        TextButton(
+            onClick = onShowAll,
+            modifier = Modifier.testTag("unread_empty_show_all")
+        ) {
+            Text("Show all messages")
+        }
+    }
+}
+
+@Composable
 private fun InboxTabBadgeIcon(tab: InboxTab, badgeCount: Int) {
     BadgedBox(
         badge = {
@@ -526,232 +649,185 @@ private fun InboxTabBadgeIcon(tab: InboxTab, badgeCount: Int) {
 @Composable
 private fun InboxTopHeader(
     searchQuery: String,
-    searchCategoryFilter: SearchCategoryFilter,
+    isSearchOpen: Boolean,
+    onOpenSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onSearchCategoryFilterChange: (SearchCategoryFilter) -> Unit,
-    onOpenSettings: () -> Unit,
     onOpenStarred: () -> Unit,
     onOpenArchived: () -> Unit,
-    onOpenBackup: () -> Unit,
     onOpenDeleted: () -> Unit,
-    showSearch: Boolean
+    showSearchAction: Boolean
 ) {
     val cs = MaterialTheme.colorScheme
     val semantics = LocalSmsSemanticColors.current
     var overflowExpanded by remember { mutableStateOf(false) }
-    var filterBarForcedVisible by remember { mutableStateOf(false) }
-    val showFilterChips = showSearch &&
-        (searchQuery.isNotBlank() || searchCategoryFilter != SearchCategoryFilter.ALL || filterBarForcedVisible)
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = cs.onBackground
-                )
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = semantics.privacyBadgeContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        if (isSearchOpen && showSearchAction) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.search_placeholder),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
+                    IconButton(
+                        onClick = onCloseSearch,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("close_search_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = "Offline private mode",
-                            tint = semantics.onPrivacyBadgeContainer,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = "Offline",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = semantics.onPrivacyBadgeContainer
-                        )
-                    }
-                }
-            }
-
-            Box {
-                IconButton(
-                    onClick = { overflowExpanded = true },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("inbox_overflow_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = stringResource(R.string.more_options),
-                        tint = cs.onSurfaceVariant
-                    )
-                }
-                DropdownMenu(
-                    expanded = overflowExpanded,
-                    onDismissRequest = { overflowExpanded = false },
-                    modifier = Modifier.testTag("inbox_overflow_menu")
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.settings_title)) },
-                        leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                        onClick = {
-                            overflowExpanded = false
-                            onOpenSettings()
-                        },
-                        modifier = Modifier.testTag("menu_item_settings")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_starred)) },
-                        leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null) },
-                        onClick = {
-                            overflowExpanded = false
-                            onOpenStarred()
-                        },
-                        modifier = Modifier.testTag("menu_item_starred")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_archived)) },
-                        leadingIcon = { Icon(Icons.Filled.Archive, contentDescription = null) },
-                        onClick = {
-                            overflowExpanded = false
-                            onOpenArchived()
-                        },
-                        modifier = Modifier.testTag("menu_item_archived")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_backup)) },
-                        leadingIcon = { Icon(Icons.Filled.Backup, contentDescription = null) },
-                        onClick = {
-                            overflowExpanded = false
-                            onOpenBackup()
-                        },
-                        modifier = Modifier.testTag("menu_item_backup")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_deleted)) },
-                        leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
-                        onClick = {
-                            overflowExpanded = false
-                            onOpenDeleted()
-                        },
-                        modifier = Modifier.testTag("menu_item_deleted")
-                    )
-                }
-            }
-        }
-
-        AnimatedVisibility(visible = showSearch) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = {
-                        Text(
-                            text = stringResource(R.string.search_placeholder),
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = null,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Close search",
                             tint = cs.onSurfaceVariant
                         )
-                    },
-                    trailingIcon = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    if (filterBarForcedVisible && searchCategoryFilter != SearchCategoryFilter.ALL && searchQuery.isBlank()) {
-                                        onSearchCategoryFilterChange(SearchCategoryFilter.ALL)
-                                        filterBarForcedVisible = false
-                                    } else {
-                                        filterBarForcedVisible = !filterBarForcedVisible
-                                    }
-                                },
-                                modifier = Modifier.testTag("toggle_search_filters_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.FilterList,
-                                    contentDescription = "Filter by category",
-                                    tint = if (showFilterChips || searchCategoryFilter != SearchCategoryFilter.ALL) {
-                                        cs.primary
-                                    } else {
-                                        cs.onSurfaceVariant
-                                    }
-                                )
-                            }
-                            if (searchQuery.isNotEmpty() || searchCategoryFilter != SearchCategoryFilter.ALL) {
-                                IconButton(
-                                    onClick = {
-                                        onSearchQueryChange("")
-                                        onSearchCategoryFilterChange(SearchCategoryFilter.ALL)
-                                        filterBarForcedVisible = false
-                                    },
-                                    modifier = Modifier.testTag("clear_search_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = stringResource(R.string.search_clear)
-                                    )
-                                }
-                            }
+                    }
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("clear_search_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.search_clear)
+                            )
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = cs.surface,
-                        unfocusedContainerColor = cs.surfaceContainerLow,
-                        unfocusedBorderColor = semantics.cardBorder,
-                        focusedBorderColor = cs.primary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .testTag("search_input")
-                )
-
-                AnimatedVisibility(visible = showFilterChips) {
-                    LazyRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .testTag("search_category_filters_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = cs.surface,
+                    unfocusedContainerColor = cs.surfaceContainerLow,
+                    unfocusedBorderColor = semantics.cardBorder,
+                    focusedBorderColor = cs.primary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(searchFocusRequester)
+                    .testTag("search_input")
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = cs.onBackground
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = semantics.privacyBadgeContainer
                     ) {
-                        items(SearchCategoryFilter.entries) { filter ->
-                            val isSelected = searchCategoryFilter == filter
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { onSearchCategoryFilterChange(filter) },
-                                label = { Text(filter.label) },
-                                leadingIcon = if (isSelected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                } else null,
-                                modifier = Modifier.testTag("search_filter_${filter.name.lowercase()}")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Offline private mode",
+                                tint = semantics.onPrivacyBadgeContainer,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "Offline",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = semantics.onPrivacyBadgeContainer
+                            )
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showSearchAction) {
+                        IconButton(
+                            onClick = onOpenSearch,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("inbox_search_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search messages",
+                                tint = cs.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { overflowExpanded = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("inbox_overflow_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.more_options),
+                                tint = cs.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = overflowExpanded,
+                            onDismissRequest = { overflowExpanded = false },
+                            modifier = Modifier.testTag("inbox_overflow_menu")
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_starred)) },
+                                leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onOpenStarred()
+                                },
+                                modifier = Modifier.testTag("menu_item_starred")
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_archived)) },
+                                leadingIcon = { Icon(Icons.Filled.Archive, contentDescription = null) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onOpenArchived()
+                                },
+                                modifier = Modifier.testTag("menu_item_archived")
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_deleted)) },
+                                leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onOpenDeleted()
+                                },
+                                modifier = Modifier.testTag("menu_item_deleted")
                             )
                         }
                     }
@@ -895,7 +971,7 @@ private fun ConversationCard(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (isUnread) FontWeight.Medium else FontWeight.Normal,
                             color = if (isUnread) cs.onSurface else cs.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )

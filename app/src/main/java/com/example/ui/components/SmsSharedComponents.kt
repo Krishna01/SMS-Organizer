@@ -24,18 +24,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.CallReceived
+import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -100,8 +101,9 @@ fun categoryIcon(category: SmsCategory): ImageVector = when (category) {
 fun inboxTabIcon(tab: InboxTab): ImageVector = when (tab) {
     InboxTab.PERSONAL -> Icons.Filled.Person
     InboxTab.TRANSACTIONS -> Icons.Filled.AccountBalance
-    InboxTab.REMINDERS -> Icons.Filled.EventNote
     InboxTab.PROMOTIONS -> Icons.Filled.LocalOffer
+    InboxTab.REMINDERS -> Icons.AutoMirrored.Filled.EventNote
+    InboxTab.SETTINGS -> Icons.Filled.Settings
 }
 
 fun formatRelativeTimestamp(timestamp: Long): String {
@@ -139,6 +141,42 @@ fun formatBubbleTime(timestamp: Long): String {
     return SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestamp))
 }
 
+private val avatarDltPrefixedRegex = Regex(
+    """^[A-Za-z]{2}-([A-Za-z0-9]{3,11})(?:-[STPGstpg])?$"""
+)
+private val avatarDltSuffixOnlyRegex = Regex(
+    """^([A-Za-z0-9]{3,11})-[STPGstpg]$"""
+)
+
+fun computeSenderAvatarInitials(displayName: String): String {
+    val clean = displayName.trim()
+    if (clean.isEmpty()) return ""
+
+    // 1. Indian TRAI DLT header with 2-letter operator/circle prefix (e.g. VM-HDFCBK, AD-SBIINB-T)
+    val dltMatch = avatarDltPrefixedRegex.matchEntire(clean)
+        ?: avatarDltSuffixOnlyRegex.matchEntire(clean)
+    if (dltMatch != null) {
+        val coreLetters = dltMatch.groupValues[1].filter { it.isLetter() }
+        return coreLetters.take(2).uppercase(Locale.US)
+    }
+
+    // 2. Contact / sender names: first letters of first two words, or first 2 letters of single word
+    val letterWords = clean
+        .split(Regex("""[\s-]+"""))
+        .mapNotNull { token ->
+            val lettersOnly = token.filter { it.isLetter() }
+            lettersOnly.takeIf { it.isNotEmpty() }
+        }
+
+    return when {
+        letterWords.size >= 2 ->
+            "${letterWords[0].first().uppercaseChar()}${letterWords[1].first().uppercaseChar()}"
+        letterWords.size == 1 ->
+            letterWords[0].take(2).uppercase(Locale.getDefault())
+        else -> ""
+    }
+}
+
 @Composable
 fun SenderAvatar(
     displayName: String,
@@ -164,15 +202,7 @@ fun SenderAvatar(
     }
 
     val initials = remember(displayName) {
-        val clean = displayName.trim()
-        val words = clean.split(Regex("""[\s-]+""")).filter { it.isNotBlank() }
-        when {
-            words.size >= 2 && words[0].first().isLetter() ->
-                "${words[0].first().uppercaseChar()}${words[1].first().uppercaseChar()}"
-            clean.isNotEmpty() && clean.first().isLetter() ->
-                clean.take(2).uppercase(Locale.getDefault())
-            else -> ""
-        }
+        computeSenderAvatarInitials(displayName)
     }
 
     Box(
@@ -182,12 +212,14 @@ fun SenderAvatar(
             .background(containerColor),
         contentAlignment = Alignment.Center
     ) {
-        if (category == SmsCategory.PERSONAL && initials.isNotEmpty()) {
+        if (initials.isNotEmpty()) {
             Text(
                 text = initials,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = contentColor
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
             )
         } else {
             Icon(

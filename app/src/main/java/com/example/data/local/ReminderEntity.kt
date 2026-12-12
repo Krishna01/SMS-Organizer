@@ -25,6 +25,7 @@ data class ReminderEntity(
     val journeyTimeDisplay: String? = null,
     val dueTimestamp: Long,
     val isCompleted: Boolean = false,
+    val isIgnored: Boolean = false,
     val snoozedUntil: Long = 0L,
     val lastNotifiedAt: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),

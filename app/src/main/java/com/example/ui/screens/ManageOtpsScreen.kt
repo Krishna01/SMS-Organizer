@@ -397,10 +397,10 @@ private fun OtpRecordCard(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = item.body,
+                    text = item.body.replace('\n', ' ').trim(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = cs.onSurfaceVariant,
-                    maxLines = 3,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(10.dp))

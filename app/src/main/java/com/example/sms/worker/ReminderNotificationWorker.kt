@@ -12,7 +12,10 @@ import com.example.data.local.ReminderEntity
 import com.example.data.local.SmsManagerDatabase
 import com.example.domain.ReminderType
 import com.example.sms.notification.SmsNotificationHelper
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
@@ -40,10 +43,43 @@ data class ReminderNotificationSchedule(
  */
 object ReminderNotificationScheduleCalculator {
 
+    val SNOOZE_OPTION_HOURS: List<Long> = listOf(3L, 6L, 12L, 24L)
+
     private val ONE_DAY_MS = TimeUnit.HOURS.toMillis(24L)
     private val THREE_HOURS_MS = TimeUnit.HOURS.toMillis(3L)
     private val MAX_NON_BILL_GRACE_MS = TimeUnit.HOURS.toMillis(24L)
     private val MAX_OVERDUE_WINDOW_MS = TimeUnit.DAYS.toMillis(7L)
+
+    fun computeSnoozedUntil(now: Long, hours: Long): Long {
+        val safeHours = hours.coerceAtLeast(1L)
+        return now + TimeUnit.HOURS.toMillis(safeHours)
+    }
+
+    fun formatSnoozedUntilLabel(
+        snoozedUntil: Long,
+        now: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.getDefault()
+    ): String {
+        val nowCal = Calendar.getInstance(timeZone).apply { timeInMillis = now }
+        val targetCal = Calendar.getInstance(timeZone).apply { timeInMillis = snoozedUntil }
+        val sameYear = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR)
+        val sameDay = sameYear && nowCal.get(Calendar.DAY_OF_YEAR) == targetCal.get(Calendar.DAY_OF_YEAR)
+
+        val tomorrowCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+        val isTomorrow = tomorrowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR) &&
+            tomorrowCal.get(Calendar.DAY_OF_YEAR) == targetCal.get(Calendar.DAY_OF_YEAR)
+
+        val timeFmt = SimpleDateFormat("h:mm a", locale).apply { this.timeZone = timeZone }
+        val dateTimeFmt = SimpleDateFormat("dd MMM, h:mm a", locale).apply { this.timeZone = timeZone }
+        val date = Date(snoozedUntil)
+
+        return when {
+            sameDay -> "Snoozed till ${timeFmt.format(date)}"
+            isTomorrow -> "Snoozed till Tomorrow, ${timeFmt.format(date)}"
+            else -> "Snoozed till ${dateTimeFmt.format(date)}"
+        }
+    }
 
     fun computeSchedule(
         reminder: ReminderEntity,
@@ -117,7 +153,7 @@ object ReminderNotificationScheduleCalculator {
         now: Long,
         timeZone: TimeZone = TimeZone.getDefault()
     ): ReminderNotificationStage? {
-        if (reminder.isCompleted) return null
+        if (reminder.isCompleted || reminder.isIgnored) return null
         if (reminder.snoozedUntil > now) return null
 
         val schedule = computeSchedule(reminder, timeZone)
@@ -157,7 +193,7 @@ object ReminderNotificationScheduleCalculator {
         now: Long,
         timeZone: TimeZone = TimeZone.getDefault()
     ): Long? {
-        if (reminder.isCompleted) return null
+        if (reminder.isCompleted || reminder.isIgnored) return null
         if (reminder.snoozedUntil > now) return reminder.snoozedUntil
         if (evaluateDueStage(reminder, now, timeZone) != null) return now + 5_000L
 
@@ -200,7 +236,7 @@ class ReminderNotificationWorker(
         val reminderDao = db.reminderDao()
         val now = System.currentTimeMillis()
 
-        val activeReminders = reminderDao.getAllSync().filter { !it.isCompleted }
+        val activeReminders = reminderDao.getAllSync().filter { !it.isCompleted && !it.isIgnored }
         for (reminder in activeReminders) {
             val stage = ReminderNotificationScheduleCalculator.evaluateDueStage(
                 reminder = reminder,
@@ -259,7 +295,7 @@ object ReminderNotificationScheduler {
     }
 
     fun scheduleForReminder(context: Context, reminder: ReminderEntity) {
-        if (reminder.isCompleted) {
+        if (reminder.isCompleted || reminder.isIgnored) {
             cancelForReminder(context, reminder.id)
             return
         }

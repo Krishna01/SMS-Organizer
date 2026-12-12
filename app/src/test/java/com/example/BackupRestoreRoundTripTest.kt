@@ -188,7 +188,30 @@ class BackupRestoreRoundTripTest {
             createdAt = 1_765_404_100_000L,
             dedupeKey = "PNR:4521897634"
         )
-        database.reminderDao().upsertAll(listOf(paidBillReminder, snoozedTrainReminder))
+        val ignoredUtilityReminder = ReminderEntity(
+            smsId = 202L,
+            threadId = 21L,
+            address = "VM-BESCOM",
+            displayName = "BESCOM",
+            type = ReminderType.BILL_ELECTRICITY.code,
+            title = "BESCOM Electricity Bill",
+            subtitle = "Consumer bill",
+            amountDisplay = "₹980",
+            dueTimestamp = 1_798_515_000_000L,
+            isCompleted = false,
+            isIgnored = true,
+            snoozedUntil = 0L,
+            lastNotifiedAt = 0L,
+            createdAt = 1_765_404_200_000L,
+            dedupeKey = ReminderParser.computeDedupeKey(
+                type = ReminderType.BILL_ELECTRICITY.code,
+                address = "VM-BESCOM",
+                dueTimestamp = 1_798_515_000_000L,
+                pnr = null,
+                amountDisplay = "₹980"
+            )
+        )
+        database.reminderDao().upsertAll(listOf(paidBillReminder, snoozedTrainReminder, ignoredUtilityReminder))
 
         // 4. Seed otp_records
         val otpRecord = OtpRecordEntity(
@@ -228,7 +251,7 @@ class BackupRestoreRoundTripTest {
         assertEquals(1, preview.pinnedCount)
         assertEquals(1, preview.mutedCount)
         assertEquals(1, preview.deletedCount)
-        assertEquals(2, preview.reminderCount)
+        assertEquals(3, preview.reminderCount)
         assertEquals(1, preview.activeReminderCount)
         assertEquals(1, preview.otpRecordCount)
         assertEquals(2, preview.labelOverrideCount)
@@ -269,18 +292,25 @@ class BackupRestoreRoundTripTest {
         assertEquals(archivedSender, restoredSenders["OLDBANK"])
 
         val restoredReminders = database.reminderDao().getAllSync().associateBy { it.dedupeKey }
-        assertEquals(2, restoredReminders.size)
+        assertEquals(3, restoredReminders.size)
         val restoredBill = restoredReminders[paidBillReminder.dedupeKey]
         assertNotNull(restoredBill)
         assertEquals(paidBillReminder.copy(id = restoredBill!!.id), restoredBill)
         assertTrue(restoredBill.isCompleted)
+        assertFalse(restoredBill.isIgnored)
 
         val restoredTrain = restoredReminders["PNR:4521897634"]
         assertNotNull(restoredTrain)
         assertEquals(snoozedTrainReminder.copy(id = restoredTrain!!.id), restoredTrain)
         assertFalse(restoredTrain.isCompleted)
+        assertFalse(restoredTrain.isIgnored)
         assertEquals(1_797_540_000_000L, restoredTrain.snoozedUntil)
         assertEquals(1_797_526_500_000L, restoredTrain.lastNotifiedAt)
+
+        val restoredIgnored = restoredReminders[ignoredUtilityReminder.dedupeKey]
+        assertNotNull(restoredIgnored)
+        assertEquals(ignoredUtilityReminder.copy(id = restoredIgnored!!.id), restoredIgnored)
+        assertTrue(restoredIgnored.isIgnored)
 
         val restoredOtps = database.otpRecordDao().getAllSync()
         assertEquals(listOf(otpRecord), restoredOtps)

@@ -75,6 +75,12 @@
     <string name="settings_section_appearance">Theme Studio</string>
     <string name="settings_section_otp">OTP Auto-Cleanup</string>
     <string name="settings_section_overrides">Custom Sender Rules</string>
+    <string name="settings_row_default_sms">Default SMS &amp; Permissions</string>
+    <string name="settings_row_appearance">Appearance &amp; Theme</string>
+    <string name="settings_row_backup">Backup &amp; Restore</string>
+    <string name="settings_row_blocked">Blocked Senders</string>
+    <string name="settings_row_category_overrides">Category Overrides</string>
+    <string name="settings_row_about">About</string>
     <string name="theme_mode_system">System</string>
     <string name="theme_mode_light">Light</string>
     <string name="theme_mode_dark">Dark</string>
@@ -107,7 +113,14 @@
     <string name="channel_reminders_desc">Local due-date alerts for bills, credit cards, and tickets</string>
     <string name="reminder_mark_paid">Mark as paid</string>
     <string name="reminder_mark_done">Mark as done</string>
+    <string name="reminder_ignore">Ignore</string>
     <string name="reminder_reopen">Move to active</string>
+    <string name="reminder_snooze">Snooze</string>
+    <string name="reminder_snooze_hours">%1$d hrs</string>
     <string name="reminder_snooze_3h">Snooze 3h</string>
     <string name="reminder_scan_sms">Scan SMS</string>
+
+    <!-- About -->
+    <string name="about_description">SMS Organizer keeps your messages tidy. It sorts SMS into Personal, Transactions and Promotions, pulls out OTPs, and turns bills and tickets into reminders. Everything stays on your device; the app uses no internet permission.</string>
+    <string name="about_credits">Built in Google Android Studio with support from Claude by Anthropic.</string>
 </resources>

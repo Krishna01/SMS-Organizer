@@ -20,13 +20,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.EventNote
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DirectionsBus
-import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LiveTv
@@ -39,12 +40,14 @@ import androidx.compose.material.icons.filled.Snooze
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -69,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.ReminderEntity
 import com.example.domain.ReminderType
+import com.example.sms.worker.ReminderNotificationScheduleCalculator
 import com.example.ui.theme.AmountBadgeTextStyle
 import com.example.ui.theme.LocalSmsSemanticColors
 import com.example.ui.theme.TimestampMonoStyle
@@ -85,7 +89,7 @@ fun RemindersTabContent(
     onScanSms: () -> Unit,
     onMarkCompleted: (ReminderEntity, Boolean) -> Unit,
     onSnooze: (ReminderEntity, Long) -> Unit,
-    onDelete: (ReminderEntity) -> Unit,
+    onIgnore: (ReminderEntity) -> Unit,
     onOpenSourceThread: (Long, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -93,16 +97,19 @@ fun RemindersTabContent(
     val semantics = LocalSmsSemanticColors.current
     val now = remember(reminders) { System.currentTimeMillis() }
 
-    val overdue = remember(reminders, now) {
-        reminders.filter { !it.isCompleted && it.dueTimestamp < now }
+    val visibleReminders = remember(reminders) {
+        reminders.filter { !it.isIgnored }
+    }
+    val overdue = remember(visibleReminders, now) {
+        visibleReminders.filter { !it.isCompleted && it.dueTimestamp < now }
             .sortedBy { it.dueTimestamp }
     }
-    val upcoming = remember(reminders, now) {
-        reminders.filter { !it.isCompleted && it.dueTimestamp >= now }
+    val upcoming = remember(visibleReminders, now) {
+        visibleReminders.filter { !it.isCompleted && it.dueTimestamp >= now }
             .sortedBy { it.dueTimestamp }
     }
-    val completed = remember(reminders) {
-        reminders.filter { it.isCompleted }
+    val completed = remember(visibleReminders) {
+        visibleReminders.filter { it.isCompleted }
             .sortedByDescending { it.dueTimestamp }
     }
 
@@ -127,7 +134,7 @@ fun RemindersTabContent(
             )
         }
 
-        if (reminders.isEmpty()) {
+        if (visibleReminders.isEmpty()) {
             item(key = "reminders_empty") {
                 Card(
                     shape = RoundedCornerShape(20.dp),
@@ -148,7 +155,7 @@ fun RemindersTabContent(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.EventNote,
+                                    imageVector = Icons.AutoMirrored.Filled.EventNote,
                                     contentDescription = null,
                                     tint = cs.onPrimaryContainer,
                                     modifier = Modifier.size(30.dp)
@@ -187,8 +194,8 @@ fun RemindersTabContent(
                         isOverdue = true,
                         onMarkCompleted = { onMarkCompleted(reminder, true) },
                         onReopen = { onMarkCompleted(reminder, false) },
-                        onSnooze3h = { onSnooze(reminder, 3L) },
-                        onDelete = { onDelete(reminder) },
+                        onSnoozeHours = { hours -> onSnooze(reminder, hours) },
+                        onIgnore = { onIgnore(reminder) },
                         onClick = { onOpenSourceThread(reminder.threadId, reminder.address) }
                     )
                 }
@@ -209,8 +216,8 @@ fun RemindersTabContent(
                         isOverdue = false,
                         onMarkCompleted = { onMarkCompleted(reminder, true) },
                         onReopen = { onMarkCompleted(reminder, false) },
-                        onSnooze3h = { onSnooze(reminder, 3L) },
-                        onDelete = { onDelete(reminder) },
+                        onSnoozeHours = { hours -> onSnooze(reminder, hours) },
+                        onIgnore = { onIgnore(reminder) },
                         onClick = { onOpenSourceThread(reminder.threadId, reminder.address) }
                     )
                 }
@@ -265,8 +272,8 @@ fun RemindersTabContent(
                             isOverdue = false,
                             onMarkCompleted = { onMarkCompleted(reminder, true) },
                             onReopen = { onMarkCompleted(reminder, false) },
-                            onSnooze3h = { onSnooze(reminder, 3L) },
-                            onDelete = { onDelete(reminder) },
+                            onSnoozeHours = { hours -> onSnooze(reminder, hours) },
+                            onIgnore = { onIgnore(reminder) },
                             onClick = { onOpenSourceThread(reminder.threadId, reminder.address) }
                         )
                     }
@@ -405,8 +412,8 @@ private fun ReminderCard(
     isOverdue: Boolean,
     onMarkCompleted: () -> Unit,
     onReopen: () -> Unit,
-    onSnooze3h: () -> Unit,
-    onDelete: () -> Unit,
+    onSnoozeHours: (Long) -> Unit,
+    onIgnore: () -> Unit,
     onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -627,14 +634,19 @@ private fun ReminderCard(
                         }
                     }
                     if (isSnoozed) {
-                        val snoozeTime = SimpleDateFormat("h:mm a", Locale.getDefault())
-                            .format(Date(reminder.snoozedUntil))
+                        val snoozeLabel = remember(reminder.snoozedUntil, now) {
+                            ReminderNotificationScheduleCalculator.formatSnoozedUntilLabel(
+                                snoozedUntil = reminder.snoozedUntil,
+                                now = now
+                            )
+                        }
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = cs.tertiaryContainer
+                            color = cs.tertiaryContainer,
+                            modifier = Modifier.testTag("reminder_snoozed_pill_${reminder.id}")
                         ) {
                             Text(
-                                text = "Snoozed till $snoozeTime",
+                                text = snoozeLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onTertiaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -657,37 +669,39 @@ private fun ReminderCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
+            var snoozeMenuExpanded by remember(reminder.id) { mutableStateOf(false) }
+
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (!reminder.isCompleted) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
-                            onClick = onMarkCompleted,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("reminder_complete_btn_${reminder.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (reminderType.isBill) {
-                                    stringResource(R.string.reminder_mark_paid)
-                                } else {
-                                    stringResource(R.string.reminder_mark_done)
-                                },
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
+                    FilledTonalButton(
+                        onClick = onMarkCompleted,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("reminder_complete_btn_${reminder.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (reminderType.isBill) {
+                                stringResource(R.string.reminder_mark_paid)
+                            } else {
+                                stringResource(R.string.reminder_mark_done)
+                            },
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
 
+                    Box {
                         OutlinedButton(
-                            onClick = onSnooze3h,
+                            onClick = { snoozeMenuExpanded = true },
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("reminder_snooze_btn_${reminder.id}")
@@ -699,9 +713,42 @@ private fun ReminderCard(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = stringResource(R.string.reminder_snooze_3h),
+                                text = stringResource(R.string.reminder_snooze),
                                 style = MaterialTheme.typography.labelMedium
                             )
+                            Icon(
+                                imageVector = Icons.Filled.ArrowDropDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = snoozeMenuExpanded,
+                            onDismissRequest = { snoozeMenuExpanded = false }
+                        ) {
+                            ReminderNotificationScheduleCalculator.SNOOZE_OPTION_HOURS.forEach { hours ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.reminder_snooze_hours, hours),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Snooze,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        snoozeMenuExpanded = false
+                                        onSnoozeHours(hours)
+                                    },
+                                    modifier = Modifier.testTag("reminder_snooze_opt_${hours}h_${reminder.id}")
+                                )
+                            }
                         }
                     }
                 } else {
@@ -719,14 +766,25 @@ private fun ReminderCard(
                     }
                 }
 
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.testTag("reminder_delete_btn_${reminder.id}")
+                FilledTonalButton(
+                    onClick = onIgnore,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = cs.error,
+                        contentColor = cs.onError
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("reminder_ignore_btn_${reminder.id}")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Delete reminder",
-                        tint = cs.onSurfaceVariant
+                        imageVector = Icons.Filled.Block,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.reminder_ignore),
+                        style = MaterialTheme.typography.labelMedium
                     )
                 }
             }
@@ -744,7 +802,7 @@ private fun reminderTypeIcon(type: ReminderType): ImageVector = when (type) {
     ReminderType.BILL_MOBILE -> Icons.Filled.Smartphone
     ReminderType.BILL_DTH -> Icons.Filled.LiveTv
     ReminderType.BILL_CREDIT_CARD -> Icons.Filled.CreditCard
-    ReminderType.MANUAL -> Icons.Filled.EventNote
+    ReminderType.MANUAL -> Icons.AutoMirrored.Filled.EventNote
 }
 
 private fun formatCountdown(dueTimestamp: Long, now: Long, isCompleted: Boolean): String {

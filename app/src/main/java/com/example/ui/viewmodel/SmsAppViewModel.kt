@@ -27,7 +27,6 @@ import com.example.model.ContactItem
 import com.example.model.ConversationThread
 import com.example.model.InboxTab
 import com.example.model.OtpListItem
-import com.example.model.SearchCategoryFilter
 import com.example.model.SmsCategory
 import com.example.model.SmsMessageItem
 import com.example.model.ThemeMode
@@ -35,6 +34,9 @@ import com.example.model.ThemePalette
 import com.example.model.UserPreferences
 import com.example.sms.notification.SmsNotificationHelper
 import com.example.sms.worker.OtpCleanupScheduler
+import com.example.sms.worker.ReminderNotificationScheduleCalculator
+import com.example.sms.worker.ReminderNotificationScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
@@ -52,7 +54,9 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 data class SmsUiState(
     val isLoading: Boolean = true,
@@ -63,7 +67,7 @@ data class SmsUiState(
     val hasNotificationPermission: Boolean = true,
     val selectedTab: InboxTab = InboxTab.PERSONAL,
     val searchQuery: String = "",
-    val searchCategoryFilter: SearchCategoryFilter = SearchCategoryFilter.ALL,
+    val unreadOnlyFilter: Boolean = false,
     val allThreads: List<ConversationThread> = emptyList(),
     val otpItems: List<OtpListItem> = emptyList(),
     val expiredOtpCount: Int = 0,
@@ -75,14 +79,15 @@ data class SmsUiState(
     val isScanningReminders: Boolean = false
 ) {
     val isSearchActive: Boolean
-        get() = searchQuery.isNotBlank() || searchCategoryFilter != SearchCategoryFilter.ALL
+        get() = searchQuery.isNotBlank()
 
     val unreadCountByTab: Map<InboxTab, Int>
         get() = mapOf(
             InboxTab.PERSONAL to allThreads.filter { it.category == SmsCategory.PERSONAL }.sumOf { it.unreadCount },
             InboxTab.TRANSACTIONS to allThreads.filter { it.category == SmsCategory.TRANSACTIONS }.sumOf { it.unreadCount },
+            InboxTab.PROMOTIONS to allThreads.filter { it.category == SmsCategory.PROMOTIONS }.sumOf { it.unreadCount },
             InboxTab.REMINDERS to activeReminderCount,
-            InboxTab.PROMOTIONS to allThreads.filter { it.category == SmsCategory.PROMOTIONS }.sumOf { it.unreadCount }
+            InboxTab.SETTINGS to 0
         )
 
     val visibleThreads: List<ConversationThread>
@@ -93,25 +98,21 @@ data class SmsUiState(
                     InboxTab.PERSONAL -> SmsCategory.PERSONAL
                     InboxTab.TRANSACTIONS -> SmsCategory.TRANSACTIONS
                     InboxTab.PROMOTIONS -> SmsCategory.PROMOTIONS
-                    InboxTab.REMINDERS -> return emptyList()
+                    InboxTab.REMINDERS, InboxTab.SETTINGS -> return emptyList()
                 }
-                allThreads.filter { it.category == targetCategory }
-            } else {
-                val filterCategory = searchCategoryFilter.category
                 allThreads.filter { thread ->
-                    val categoryMatches = when (filterCategory) {
-                        null -> true
-                        SmsCategory.OTPS -> thread.category == SmsCategory.OTPS || thread.hasOtp
-                        else -> thread.category == filterCategory
-                    }
-                    if (!categoryMatches) return@filter false
-                    if (q.isEmpty()) return@filter true
-                    thread.displayName.contains(q, ignoreCase = true) ||
-                        thread.address.contains(q, ignoreCase = true) ||
-                        thread.latestSnippet.contains(q, ignoreCase = true) ||
-                        (thread.latestOtp?.contains(q, ignoreCase = true) == true) ||
-                        (thread.latestTransaction?.bankName?.contains(q, ignoreCase = true) == true) ||
-                        (thread.latestTransaction?.amountDisplay?.contains(q, ignoreCase = true) == true)
+                    thread.category == targetCategory && (!unreadOnlyFilter || thread.unreadCount > 0)
+                }
+            } else {
+                allThreads.filter { thread ->
+                    (!unreadOnlyFilter || thread.unreadCount > 0) && (
+                        thread.displayName.contains(q, ignoreCase = true) ||
+                            thread.address.contains(q, ignoreCase = true) ||
+                            thread.latestSnippet.contains(q, ignoreCase = true) ||
+                            (thread.latestOtp?.contains(q, ignoreCase = true) == true) ||
+                            (thread.latestTransaction?.bankName?.contains(q, ignoreCase = true) == true) ||
+                            (thread.latestTransaction?.amountDisplay?.contains(q, ignoreCase = true) == true)
+                        )
                 }
             }
         }
@@ -162,8 +163,15 @@ private data class CombinedLocalData(
     val prefs: UserPreferences,
     val otpRecords: List<OtpRecordEntity>,
     val senderMeta: Map<String, SenderMetaEntity>,
-    val messageMeta: Map<Long, MessageMetaEntity>,
-    val reminders: List<ReminderEntity>
+    val messageMeta: Map<Long, MessageMetaEntity>
+)
+
+private data class OptimisticReminderPatch(
+    val seq: Long,
+    val isCompleted: Boolean? = null,
+    val isIgnored: Boolean? = null,
+    val snoozedUntil: Long? = null,
+    val resetLastNotifiedAt: Boolean = false
 )
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -235,7 +243,70 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
     private var latestReminderSmsIds: Set<Long> = emptySet()
 
     @Volatile
+    private var latestReminderThreadIds: Set<Long> = emptySet()
+
+    @Volatile
+    private var remindersInitialized: Boolean = false
+
+    @Volatile
+    private var hasLoadedInboxOnce: Boolean = false
+
+    @Volatile
     private var initialReminderScanStarted: Boolean = false
+
+    private val sessionReadOverrides = ConcurrentHashMap<Long, Long>()
+    private val optimisticPatchSeq = AtomicLong(0L)
+    private val pendingReminderPatches = ConcurrentHashMap<Long, OptimisticReminderPatch>()
+
+    private fun applyPendingReminderPatches(reminders: List<ReminderEntity>): List<ReminderEntity> {
+        if (pendingReminderPatches.isEmpty()) return reminders
+        return reminders.map { item ->
+            val patch = pendingReminderPatches[item.id] ?: return@map item
+            item.copy(
+                isCompleted = patch.isCompleted ?: item.isCompleted,
+                isIgnored = patch.isIgnored ?: item.isIgnored,
+                snoozedUntil = patch.snoozedUntil ?: item.snoozedUntil,
+                lastNotifiedAt = if (patch.resetLastNotifiedAt) 0L else item.lastNotifiedAt
+            )
+        }
+    }
+
+    private fun effectiveReadState(prefs: UserPreferences): Pair<Map<Long, Long>, Set<Long>> {
+        val readMap = prefs.localReadTimestamps.toMutableMap()
+        val unreadSet = prefs.localUnreadThreadIds.toMutableSet()
+        sessionReadOverrides.forEach { (threadId, value) ->
+            if (value == LOCAL_UNREAD_SENTINEL) {
+                readMap.remove(threadId)
+                unreadSet.add(threadId)
+            } else {
+                unreadSet.remove(threadId)
+                val prev = readMap[threadId] ?: 0L
+                readMap[threadId] = maxOf(prev, value)
+            }
+        }
+        return readMap to unreadSet
+    }
+
+    private fun applyOptimisticReadState(threadIds: Set<Long>, read: Boolean) {
+        if (threadIds.isEmpty()) return
+        _uiState.update { state ->
+            var changed = false
+            val updated = state.allThreads.map { thread ->
+                if (thread.threadId in threadIds) {
+                    val targetUnread = if (read) 0 else maxOf(thread.unreadCount, 1)
+                    if (thread.unreadCount != targetUnread) {
+                        changed = true
+                        thread.copy(unreadCount = targetUnread)
+                    } else {
+                        thread
+                    }
+                } else {
+                    thread
+                }
+            }
+            if (changed) state.copy(allThreads = updated) else state
+        }
+    }
 
     init {
         refreshPermissionsAndRole()
@@ -249,19 +320,45 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                 }
         }
 
+        // Observe reminders independently so completing, ignoring, or snoozing a reminder
+        // never triggers a full Telephony.Sms conversation list reload.
+        viewModelScope.launch {
+            reminderDao.observeAll().collectLatest { dbReminders ->
+                val effectiveReminders = applyPendingReminderPatches(dbReminders)
+                val newSmsIds = dbReminders.asSequence()
+                    .filter { it.smsId > 0L }
+                    .mapTo(HashSet()) { it.smsId }
+                val newThreadIds = dbReminders.asSequence()
+                    .filter { it.threadId > 0L }
+                    .mapTo(HashSet()) { it.threadId }
+                val linksChanged = remindersInitialized &&
+                    (newSmsIds != latestReminderSmsIds || newThreadIds != latestReminderThreadIds)
+                latestReminderSmsIds = newSmsIds
+                latestReminderThreadIds = newThreadIds
+                remindersInitialized = true
+                _uiState.update { state ->
+                    state.copy(
+                        reminders = effectiveReminders,
+                        activeReminderCount = countActiveReminders(effectiveReminders)
+                    )
+                }
+                if (linksChanged && hasLoadedInboxOnce) {
+                    refreshTrigger.tryEmit(Unit)
+                }
+            }
+        }
+
         val roomAndPrefsFlow = combine(
             prefsRepository.preferencesFlow,
             otpRecordDao.observeAll(),
             senderMetaDao.observeAll(),
-            messageMetaDao.observeAll(),
-            reminderDao.observeAll()
-        ) { prefs, otps, senders, messages, reminders ->
+            messageMetaDao.observeAll()
+        ) { prefs, otps, senders, messages ->
             CombinedLocalData(
                 prefs = prefs,
                 otpRecords = otps,
                 senderMeta = senders.associateBy { it.normalizedAddress },
-                messageMeta = messages.associateBy { it.smsId },
-                reminders = reminders
+                messageMeta = messages.associateBy { it.smsId }
             )
         }
 
@@ -271,21 +368,11 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                     latestSenderMeta = data.senderMeta
                     latestMessageMeta = data.messageMeta
                     latestOtpSmsIds = data.otpRecords.mapTo(HashSet()) { it.smsId }
-                    latestReminderSmsIds = data.reminders
-                        .asSequence()
-                        .filter { it.smsId > 0L }
-                        .mapTo(HashSet()) { it.smsId }
-                    _uiState.update {
-                        it.copy(
-                            preferences = data.prefs,
-                            activeReminderCount = data.reminders.count { r -> !r.isCompleted },
-                            reminders = data.reminders
-                        )
-                    }
+                    _uiState.update { it.copy(preferences = data.prefs) }
                     reloadInboxAndActiveChat(data)
                     if (_uiState.value.hasReadSmsPermission && !initialReminderScanStarted) {
                         initialReminderScanStarted = true
-                        scanExistingSmsForReminders(showFeedback = false)
+                        scanExistingSmsForReminders(showFeedback = false, restoreIgnored = false)
                     }
                 }
         }
@@ -330,23 +417,33 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val otpSmsIds = data.otpRecords.mapTo(HashSet()) { it.smsId }
-        val reminderSmsIds = data.reminders
-            .asSequence()
-            .filter { it.smsId > 0L }
-            .mapTo(HashSet()) { it.smsId }
-        val reminderThreadIds = data.reminders
-            .asSequence()
-            .filter { it.threadId > 0L }
-            .mapTo(HashSet()) { it.threadId }
+        if (!remindersInitialized) {
+            val initialReminders = reminderDao.getAllSync()
+            latestReminderSmsIds = initialReminders
+                .asSequence()
+                .filter { it.smsId > 0L }
+                .mapTo(HashSet()) { it.smsId }
+            latestReminderThreadIds = initialReminders
+                .asSequence()
+                .filter { it.threadId > 0L }
+                .mapTo(HashSet()) { it.threadId }
+            remindersInitialized = true
+        }
+        val reminderSmsIds = latestReminderSmsIds
+        val reminderThreadIds = latestReminderThreadIds
 
+        val (effectiveLocalRead, effectiveLocalUnread) = effectiveReadState(data.prefs)
         val threads = smsRepository.loadConversations(
             manualOverrides = data.prefs.senderCategoryOverrides,
             senderMetaByNormalized = data.senderMeta,
             messageMetaBySmsId = data.messageMeta,
             otpSmsIds = otpSmsIds,
             reminderSmsIds = reminderSmsIds,
-            reminderThreadIds = reminderThreadIds
+            reminderThreadIds = reminderThreadIds,
+            localReadTimestamps = effectiveLocalRead,
+            localUnreadThreadIds = effectiveLocalUnread
         )
+        hasLoadedInboxOnce = true
         val liveOtps = smsRepository.loadOtpMessages(data.prefs.senderCategoryOverrides)
             .filterNot { otp ->
                 val meta = data.messageMeta[otp.smsId]
@@ -367,6 +464,8 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                 otpSmsIds = otpSmsIds,
                 reminderSmsIds = reminderSmsIds,
                 reminderThreadIds = reminderThreadIds,
+                localReadTimestamps = effectiveLocalRead,
+                localUnreadThreadIds = effectiveLocalUnread,
                 includeHidden = true
             ).filter { it.isArchived && !it.isBlocked }
         } else {
@@ -451,6 +550,7 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     fun selectTab(tab: InboxTab) {
+        if (tab == InboxTab.SETTINGS) return
         _uiState.update { it.copy(selectedTab = tab) }
     }
 
@@ -460,8 +560,8 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun updateSearchCategoryFilter(filter: SearchCategoryFilter) {
-        _uiState.update { it.copy(searchCategoryFilter = filter) }
+    fun setUnreadOnlyFilter(unreadOnly: Boolean) {
+        _uiState.update { it.copy(unreadOnlyFilter = unreadOnly) }
     }
 
     fun dismissDefaultSmsBanner() {
@@ -481,6 +581,21 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
             isLoading = true
         )
 
+        val knownThreadTs = _uiState.value.allThreads
+            .firstOrNull { it.threadId == resolvedThreadId }
+            ?.timestamp
+            ?.takeIf { it > 0L }
+            ?: System.currentTimeMillis()
+
+        // Immediately clear unread UI badges & cancel posted notification for this thread
+        if (resolvedThreadId > 0L) {
+            sessionReadOverrides[resolvedThreadId] = knownThreadTs
+            applyOptimisticReadState(setOf(resolvedThreadId), read = true)
+            SmsNotificationHelper.cancelThreadNotification(getApplication(), resolvedThreadId, address)
+        } else if (address.isNotBlank()) {
+            SmsNotificationHelper.cancelThreadNotification(getApplication(), -1L, address)
+        }
+
         viewModelScope.launch {
             val prefs = _uiState.value.preferences
             loadChatInternal(
@@ -492,9 +607,20 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                 otpSmsIds = latestOtpSmsIds,
                 reminderSmsIds = latestReminderSmsIds
             )
-            if (resolvedThreadId > 0L) {
-                smsRepository.markThreadAsRead(resolvedThreadId)
-                SmsNotificationHelper.cancelThreadNotification(getApplication(), resolvedThreadId, address)
+            val loadedChat = _activeChat.value
+            val effectiveThreadId = loadedChat.threadId.takeIf { it > 0L } ?: resolvedThreadId
+            val effectiveAddress = loadedChat.address.ifBlank { address }
+            val latestMessageTs = loadedChat.messages
+                .maxOfOrNull { it.timestamp }
+                ?.takeIf { it > 0L }
+                ?: knownThreadTs
+
+            if (effectiveThreadId > 0L) {
+                sessionReadOverrides[effectiveThreadId] = latestMessageTs
+                applyOptimisticReadState(setOf(effectiveThreadId), read = true)
+                SmsNotificationHelper.cancelThreadNotification(getApplication(), effectiveThreadId, effectiveAddress)
+                smsRepository.markThreadAsRead(effectiveThreadId)
+                prefsRepository.markThreadsLocallyRead(mapOf(effectiveThreadId to latestMessageTs))
                 refreshTrigger.tryEmit(Unit)
             }
         }
@@ -816,18 +942,31 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setThreadsReadState(threadIds: Set<Long>, read: Boolean) {
-        if (threadIds.isEmpty()) return
+        val validIds = threadIds.filter { it > 0L }.toSet()
+        if (validIds.isEmpty()) return
+        val threadTimestamps = _uiState.value.allThreads
+            .filter { it.threadId in validIds }
+            .associate { it.threadId to (it.timestamp.takeIf { ts -> ts > 0L } ?: System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        val readMap = validIds.associateWith { id -> threadTimestamps[id] ?: now }
+
+        if (read) {
+            readMap.forEach { (id, ts) -> sessionReadOverrides[id] = ts }
+            validIds.forEach { id -> SmsNotificationHelper.cancelThreadNotification(getApplication(), id) }
+        } else {
+            validIds.forEach { id -> sessionReadOverrides[id] = LOCAL_UNREAD_SENTINEL }
+        }
+        applyOptimisticReadState(validIds, read = read)
+
         viewModelScope.launch {
-            val ok = smsRepository.setThreadsReadState(threadIds, read)
-            if (ok) {
-                if (read) {
-                    threadIds.forEach { id -> SmsNotificationHelper.cancelThreadNotification(getApplication(), id) }
-                }
-                refreshTrigger.tryEmit(Unit)
-                _snackbarEvents.emit(if (read) "Marked as read" else "Marked as unread")
+            smsRepository.setThreadsReadState(validIds, read)
+            if (read) {
+                prefsRepository.markThreadsLocallyRead(readMap)
             } else {
-                _snackbarEvents.emit("Set Sms Manager as Default SMS App to change read status.")
+                prefsRepository.markThreadsLocallyUnread(validIds)
             }
+            refreshTrigger.tryEmit(Unit)
+            _snackbarEvents.emit(if (read) "Marked as read" else "Marked as unread")
         }
     }
 
@@ -948,7 +1087,7 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             val (reminderId, wasInsertedNew) = reminderDao.upsertDeduplicated(
-                ReminderEntity(
+                candidate = ReminderEntity(
                     smsId = message.id,
                     threadId = message.threadId,
                     address = message.address,
@@ -964,7 +1103,8 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                     journeyTimeDisplay = parsed.journeyTimeDisplay,
                     dueTimestamp = parsed.dueTimestamp,
                     isCompleted = false
-                )
+                ),
+                unignoreIfMatched = true
             )
             val existing = messageMetaDao.getBySmsId(message.id)
             messageMetaDao.upsert(
@@ -983,8 +1123,8 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
             val savedReminder = reminderDao.getById(reminderId)
-            if (savedReminder != null && !savedReminder.isCompleted) {
-                com.example.sms.worker.ReminderNotificationScheduler.scheduleForReminder(
+            if (savedReminder != null && !savedReminder.isCompleted && !savedReminder.isIgnored) {
+                ReminderNotificationScheduler.scheduleForReminder(
                     context = getApplication(),
                     reminder = savedReminder
                 )
@@ -1015,7 +1155,7 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             val (reminderId, wasInsertedNew) = reminderDao.upsertDeduplicated(
-                ReminderEntity(
+                candidate = ReminderEntity(
                     smsId = message.id,
                     threadId = message.threadId,
                     address = message.address,
@@ -1026,7 +1166,8 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                     amountDisplay = amount,
                     dueTimestamp = dueTimestamp,
                     isCompleted = false
-                )
+                ),
+                unignoreIfMatched = true
             )
             val existing = messageMetaDao.getBySmsId(message.id)
             messageMetaDao.upsert(
@@ -1045,8 +1186,8 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
             val savedReminder = reminderDao.getById(reminderId)
-            if (savedReminder != null && !savedReminder.isCompleted) {
-                com.example.sms.worker.ReminderNotificationScheduler.scheduleForReminder(
+            if (savedReminder != null && !savedReminder.isCompleted && !savedReminder.isIgnored) {
+                ReminderNotificationScheduler.scheduleForReminder(
                     context = getApplication(),
                     reminder = savedReminder
                 )
@@ -1058,10 +1199,40 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun scanExistingSmsForReminders(showFeedback: Boolean = true) {
+    fun scanExistingSmsForReminders(
+        showFeedback: Boolean = true,
+        restoreIgnored: Boolean = showFeedback
+    ) {
         if (!_uiState.value.hasReadSmsPermission) return
-        viewModelScope.launch {
+        if (restoreIgnored) {
+            pendingReminderPatches.entries.removeIf { it.value.isIgnored == true }
+            _uiState.update { state ->
+                val unignored = applyUnignoreAllOptimistically(state.reminders)
+                state.copy(
+                    reminders = unignored,
+                    activeReminderCount = countActiveReminders(unignored),
+                    isScanningReminders = true
+                )
+            }
+        } else {
             _uiState.update { it.copy(isScanningReminders = true) }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            var restoredIgnoredCount = 0
+            if (restoreIgnored) {
+                restoredIgnoredCount = reminderDao.clearAllIgnored()
+                if (restoredIgnoredCount > 0) {
+                    reminderDao.getAllSync()
+                        .filter { !it.isCompleted && !it.isIgnored }
+                        .forEach { reminder ->
+                            ReminderNotificationScheduler.scheduleForReminder(
+                                context = getApplication(),
+                                reminder = reminder
+                            )
+                        }
+                }
+            }
 
             // Process chronologically (oldest -> newest) so newer SMS updates (e.g., chart prepared,
             // revised bill amount or updated due date) supersede older messages on deduplication.
@@ -1081,7 +1252,7 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                     referenceTimestamp = sms.timestamp
                 ) ?: continue
 
-                // Skip ancient expired reminders older than 90 days during initial scan
+                // Skip ancient expired reminders older than 90 days during scan
                 if (parsed.dueTimestamp < now - maxLookbackMs) continue
 
                 val (reminderId, wasInsertedNew) = reminderDao.upsertDeduplicated(
@@ -1103,24 +1274,26 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
                 val existingMeta = messageMetaDao.getBySmsId(sms.smsId)
-                messageMetaDao.upsert(
-                    (existingMeta ?: MessageMetaEntity(
-                        smsId = sms.smsId,
-                        threadId = sms.threadId,
-                        address = sms.address,
-                        displayName = sms.displayName,
-                        body = sms.body,
-                        timestamp = sms.timestamp,
-                        isIncoming = true
-                    )).copy(
-                        displayName = sms.displayName,
-                        hasReminder = true,
-                        updatedAt = now
+                if (existingMeta == null || !existingMeta.hasReminder || existingMeta.displayName != sms.displayName) {
+                    messageMetaDao.upsert(
+                        (existingMeta ?: MessageMetaEntity(
+                            smsId = sms.smsId,
+                            threadId = sms.threadId,
+                            address = sms.address,
+                            displayName = sms.displayName,
+                            body = sms.body,
+                            timestamp = sms.timestamp,
+                            isIncoming = true
+                        )).copy(
+                            displayName = sms.displayName,
+                            hasReminder = true,
+                            updatedAt = now
+                        )
                     )
-                )
+                }
                 val savedReminder = reminderDao.getById(reminderId)
-                if (savedReminder != null && !savedReminder.isCompleted) {
-                    com.example.sms.worker.ReminderNotificationScheduler.scheduleForReminder(
+                if (savedReminder != null && !savedReminder.isCompleted && !savedReminder.isIgnored) {
+                    ReminderNotificationScheduler.scheduleForReminder(
                         context = getApplication(),
                         reminder = savedReminder
                     )
@@ -1132,73 +1305,125 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
 
             _uiState.update { it.copy(isScanningReminders = false) }
             if (showFeedback) {
-                _snackbarEvents.emit(
-                    when (addedCount) {
-                        0 -> "All recent SMS are up to date — no new reminders found."
-                        1 -> "Extracted 1 new reminder from SMS."
-                        else -> "Extracted $addedCount new reminders from SMS."
-                    }
-                )
+                val msg = when {
+                    restoredIgnoredCount > 0 && addedCount > 0 ->
+                        "Restored $restoredIgnoredCount ignored and extracted $addedCount new reminder${if (addedCount == 1) "" else "s"}."
+                    restoredIgnoredCount > 0 ->
+                        "Restored $restoredIgnoredCount ignored reminder${if (restoredIgnoredCount == 1) "" else "s"}."
+                    addedCount == 1 -> "Extracted 1 new reminder from SMS."
+                    addedCount > 1 -> "Extracted $addedCount new reminders from SMS."
+                    else -> "All recent SMS are up to date — no new reminders found."
+                }
+                _snackbarEvents.emit(msg)
             }
         }
     }
 
     fun markReminderCompleted(reminder: ReminderEntity, completed: Boolean) {
-        viewModelScope.launch {
-            reminderDao.setCompleted(reminder.id, completed)
-            if (completed) {
+        val patch = OptimisticReminderPatch(
+            seq = optimisticPatchSeq.incrementAndGet(),
+            isCompleted = completed
+        )
+        pendingReminderPatches[reminder.id] = patch
+        _uiState.update { state ->
+            val updated = applyReminderCompletedOptimistically(state.reminders, reminder.id, completed)
+            state.copy(
+                reminders = updated,
+                activeReminderCount = countActiveReminders(updated)
+            )
+        }
+        val isBill = com.example.domain.ReminderType.fromCode(reminder.type).isBill
+        _snackbarEvents.tryEmit(
+            when {
+                completed && isBill -> "Marked as paid"
+                completed -> "Marked as done"
+                else -> "Moved reminder back to active"
+            }
+        )
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                reminderDao.setCompleted(reminder.id, completed)
+                if (completed) {
+                    SmsNotificationHelper.cancelReminderNotification(getApplication(), reminder.id)
+                    ReminderNotificationScheduler.cancelForReminder(
+                        context = getApplication(),
+                        reminderId = reminder.id
+                    )
+                } else if (!reminder.isIgnored) {
+                    ReminderNotificationScheduler.scheduleForReminder(
+                        context = getApplication(),
+                        reminder = reminder.copy(isCompleted = false)
+                    )
+                }
+            } finally {
+                pendingReminderPatches.remove(reminder.id, patch)
+            }
+        }
+    }
+
+    fun ignoreReminder(reminder: ReminderEntity) {
+        val patch = OptimisticReminderPatch(
+            seq = optimisticPatchSeq.incrementAndGet(),
+            isIgnored = true
+        )
+        pendingReminderPatches[reminder.id] = patch
+        _uiState.update { state ->
+            val updated = applyReminderIgnoredOptimistically(state.reminders, reminder.id, ignored = true)
+            state.copy(
+                reminders = updated,
+                activeReminderCount = countActiveReminders(updated)
+            )
+        }
+        _snackbarEvents.tryEmit("Reminder ignored")
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                // Keep the reminder row (and source SMS hasReminder = true) so Scan SMS can restore it
+                // cleanly without creating duplicates.
+                reminderDao.setIgnored(reminder.id, true)
                 SmsNotificationHelper.cancelReminderNotification(getApplication(), reminder.id)
-                com.example.sms.worker.ReminderNotificationScheduler.cancelForReminder(
+                ReminderNotificationScheduler.cancelForReminder(
                     context = getApplication(),
                     reminderId = reminder.id
                 )
-                val isBill = com.example.domain.ReminderType.fromCode(reminder.type).isBill
-                _snackbarEvents.emit(if (isBill) "Marked as paid" else "Marked as done")
-            } else {
-                com.example.sms.worker.ReminderNotificationScheduler.scheduleForReminder(
-                    context = getApplication(),
-                    reminder = reminder.copy(isCompleted = false)
-                )
-                _snackbarEvents.emit("Moved reminder back to active")
+            } finally {
+                pendingReminderPatches.remove(reminder.id, patch)
             }
         }
     }
 
     fun snoozeReminder(reminder: ReminderEntity, hours: Long = 3L) {
-        viewModelScope.launch {
-            val delayMs = TimeUnit.HOURS.toMillis(hours)
-            val snoozedUntil = System.currentTimeMillis() + delayMs
-            reminderDao.setSnoozedUntil(reminder.id, snoozedUntil)
-            SmsNotificationHelper.cancelReminderNotification(getApplication(), reminder.id)
-            com.example.sms.worker.ReminderNotificationScheduler.scheduleCheckAfterDelay(
-                context = getApplication(),
-                uniqueKey = reminder.id.toString(),
-                delayMillis = delayMs
-            )
-            _snackbarEvents.emit("Snoozed for $hours hours")
+        val safeHours = hours.coerceAtLeast(1L)
+        val delayMs = TimeUnit.HOURS.toMillis(safeHours)
+        val snoozedUntil = ReminderNotificationScheduleCalculator.computeSnoozedUntil(
+            now = System.currentTimeMillis(),
+            hours = safeHours
+        )
+        val patch = OptimisticReminderPatch(
+            seq = optimisticPatchSeq.incrementAndGet(),
+            snoozedUntil = snoozedUntil,
+            resetLastNotifiedAt = true
+        )
+        pendingReminderPatches[reminder.id] = patch
+        _uiState.update { state ->
+            val updated = applyReminderSnoozedOptimistically(state.reminders, reminder.id, snoozedUntil)
+            state.copy(reminders = updated)
         }
-    }
+        _snackbarEvents.tryEmit("Snoozed for $safeHours hrs")
 
-    fun deleteReminder(reminder: ReminderEntity) {
-        viewModelScope.launch {
-            reminderDao.deleteById(reminder.id)
-            SmsNotificationHelper.cancelReminderNotification(getApplication(), reminder.id)
-            com.example.sms.worker.ReminderNotificationScheduler.cancelForReminder(
-                context = getApplication(),
-                reminderId = reminder.id
-            )
-            if (reminder.smsId > 0L) {
-                val existingMeta = messageMetaDao.getBySmsId(reminder.smsId)
-                if (existingMeta != null) {
-                    messageMetaDao.upsert(
-                        existingMeta.copy(
-                            hasReminder = false,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                    )
-                }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                reminderDao.setSnoozedUntil(reminder.id, snoozedUntil)
+                SmsNotificationHelper.cancelReminderNotification(getApplication(), reminder.id)
+                ReminderNotificationScheduler.scheduleCheckAfterDelay(
+                    context = getApplication(),
+                    uniqueKey = reminder.id.toString(),
+                    delayMillis = delayMs
+                )
+            } finally {
+                pendingReminderPatches.remove(reminder.id, patch)
             }
-            _snackbarEvents.emit("Reminder deleted")
         }
     }
 
@@ -1237,8 +1462,12 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             if (prefs.autoMarkReadOnOtpCopy && threadId > 0L) {
+                val readTs = timestamp.takeIf { it > 0L } ?: System.currentTimeMillis()
+                sessionReadOverrides[threadId] = readTs
+                applyOptimisticReadState(setOf(threadId), read = true)
+                SmsNotificationHelper.cancelThreadNotification(getApplication(), threadId, address)
                 smsRepository.markThreadAsRead(threadId)
-                SmsNotificationHelper.cancelThreadNotification(getApplication(), threadId)
+                prefsRepository.markThreadsLocallyRead(mapOf(threadId to readTs))
                 refreshTrigger.tryEmit(Unit)
             }
         }
@@ -1576,5 +1805,53 @@ class SmsAppViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resolveThreadIdForAddress(address: String): Long {
         return smsRepository.getOrCreateThreadId(address)
+    }
+
+    companion object {
+        private const val LOCAL_UNREAD_SENTINEL = -1L
+
+        fun countActiveReminders(reminders: List<ReminderEntity>): Int {
+            return reminders.count { !it.isCompleted && !it.isIgnored }
+        }
+
+        fun applyReminderCompletedOptimistically(
+            reminders: List<ReminderEntity>,
+            reminderId: Long,
+            completed: Boolean
+        ): List<ReminderEntity> {
+            return reminders.map { item ->
+                if (item.id == reminderId) item.copy(isCompleted = completed) else item
+            }
+        }
+
+        fun applyReminderIgnoredOptimistically(
+            reminders: List<ReminderEntity>,
+            reminderId: Long,
+            ignored: Boolean
+        ): List<ReminderEntity> {
+            return reminders.map { item ->
+                if (item.id == reminderId) item.copy(isIgnored = ignored) else item
+            }
+        }
+
+        fun applyReminderSnoozedOptimistically(
+            reminders: List<ReminderEntity>,
+            reminderId: Long,
+            snoozedUntil: Long
+        ): List<ReminderEntity> {
+            return reminders.map { item ->
+                if (item.id == reminderId) {
+                    item.copy(snoozedUntil = snoozedUntil, lastNotifiedAt = 0L)
+                } else {
+                    item
+                }
+            }
+        }
+
+        fun applyUnignoreAllOptimistically(reminders: List<ReminderEntity>): List<ReminderEntity> {
+            return reminders.map { item ->
+                if (item.isIgnored) item.copy(isIgnored = false) else item
+            }
+        }
     }
 }

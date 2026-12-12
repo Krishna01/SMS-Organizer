@@ -40,11 +40,15 @@ interface ReminderDao {
      * 2. Exact (type, normalizedSender, dayBucket, amount?) match, or same (type, normalizedSender, dayBucket)
      *    when one side lacks an amount
      * 3. Existing smsId match
-     * On duplicate, merges newer details while preserving isCompleted if already marked paid/done.
+     * On duplicate, merges newer details while preserving isCompleted if already marked paid/done
+     * and preserving isIgnored unless [unignoreIfMatched] is true.
      * Returns Pair(reminderId, wasInsertedNew).
      */
     @Transaction
-    suspend fun upsertDeduplicated(candidate: ReminderEntity): Pair<Long, Boolean> {
+    suspend fun upsertDeduplicated(
+        candidate: ReminderEntity,
+        unignoreIfMatched: Boolean = false
+    ): Pair<Long, Boolean> {
         val computedKey = candidate.dedupeKey.ifBlank {
             ReminderParser.computeDedupeKey(
                 type = candidate.type,
@@ -73,12 +77,22 @@ interface ReminderDao {
 
         val existing = byKey ?: bySms ?: byBase
         if (existing == null) {
-            val insertedId = upsert(candidate.copy(dedupeKey = computedKey))
+            val insertedId = upsert(
+                candidate.copy(
+                    isIgnored = if (unignoreIfMatched) false else candidate.isIgnored,
+                    dedupeKey = computedKey
+                )
+            )
             return insertedId to true
         }
 
         val secondary = if (byKey != null && bySms != null && byKey.id != bySms.id) bySms else null
         val preservedCompleted = existing.isCompleted || (secondary?.isCompleted == true) || candidate.isCompleted
+        val preservedIgnored = if (unignoreIfMatched) {
+            false
+        } else {
+            existing.isIgnored || (secondary?.isIgnored == true) || candidate.isIgnored
+        }
 
         val mergedType = candidate.type.ifBlank { existing.type }
         val mergedAddress = candidate.address.ifBlank { existing.address }
@@ -105,9 +119,11 @@ interface ReminderDao {
             deleteById(secondary.id)
         }
         var extraCompleted = false
+        var extraIgnored = false
         if (finalKey != existing.dedupeKey) {
             findByDedupeKey(finalKey)?.takeIf { it.id != existing.id }?.let { conflict ->
                 if (conflict.isCompleted) extraCompleted = true
+                if (!unignoreIfMatched && conflict.isIgnored) extraIgnored = true
                 deleteById(conflict.id)
             }
         }
@@ -128,6 +144,7 @@ interface ReminderDao {
             journeyTimeDisplay = mergedJourneyTime,
             dueTimestamp = mergedDueTimestamp,
             isCompleted = preservedCompleted || extraCompleted,
+            isIgnored = preservedIgnored || extraIgnored,
             snoozedUntil = existing.snoozedUntil,
             lastNotifiedAt = if (mergedDueTimestamp == existing.dueTimestamp) existing.lastNotifiedAt else 0L,
             dedupeKey = finalKey
@@ -138,6 +155,12 @@ interface ReminderDao {
 
     @Query("UPDATE reminders SET isCompleted = :completed WHERE id = :id")
     suspend fun setCompleted(id: Long, completed: Boolean)
+
+    @Query("UPDATE reminders SET isIgnored = :ignored WHERE id = :id")
+    suspend fun setIgnored(id: Long, ignored: Boolean)
+
+    @Query("UPDATE reminders SET isIgnored = 0 WHERE isIgnored = 1")
+    suspend fun clearAllIgnored(): Int
 
     @Query("UPDATE reminders SET snoozedUntil = :snoozedUntil, lastNotifiedAt = 0 WHERE id = :id")
     suspend fun setSnoozedUntil(id: Long, snoozedUntil: Long)
