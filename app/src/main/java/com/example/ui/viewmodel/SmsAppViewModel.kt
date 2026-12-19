@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -23,7 +25,11 @@ import com.example.data.local.OtpRecordEntity
 import com.example.data.local.ReminderEntity
 import com.example.data.local.SenderMetaEntity
 import com.example.data.local.SmsManagerDatabase
+import com.example.data.local.toCacheEntity
 import com.example.domain.SmsClassifierEngine
+import com.example.domain.diffConversationsByThreadId
+import com.example.domain.mergeSingleThreadUpdate
+import com.example.domain.sortConversationThreads
 import com.example.model.ContactItem
 import com.example.model.ConversationThread
 import com.example.model.InboxTab
@@ -55,6 +61,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -190,6 +197,7 @@ class SmsAppViewModel(
     private val senderMetaDao = database.senderMetaDao()
     private val messageMetaDao = database.messageMetaDao()
     private val reminderDao = database.reminderDao()
+    private val conversationCacheDao = database.conversationCacheDao()
     private val backupRestoreManager = BackupRestoreManager(
         context = application,
         database = database,
@@ -264,6 +272,23 @@ class SmsAppViewModel(
     @Volatile
     private var initialReminderScanStarted: Boolean = false
 
+    @Volatile
+    private var latestCombinedData: CombinedLocalData? = null
+
+    @Volatile
+    private var lastKnownIsDefaultSmsApp: Boolean? = null
+
+    @Volatile
+    private var lastKnownHasReadSmsPermission: Boolean? = null
+
+    private val viewModelCreatedAtMs: Long = SystemClock.elapsedRealtime()
+
+    @Volatile
+    private var cacheRenderedLogged: Boolean = false
+
+    @Volatile
+    private var firstProviderRefreshLogged: Boolean = false
+
     private val sessionReadOverrides = ConcurrentHashMap<Long, Long>()
     private val optimisticPatchSeq = AtomicLong(0L)
     private val pendingReminderPatches = ConcurrentHashMap<Long, OptimisticReminderPatch>()
@@ -319,14 +344,54 @@ class SmsAppViewModel(
     }
 
     init {
+        val initialIsDefault = DefaultSmsRoleHelper.isDefaultSmsApp(application)
+        val initialHasRead = DefaultSmsRoleHelper.hasReadSmsPermission(application)
+        lastKnownIsDefaultSmsApp = initialIsDefault
+        lastKnownHasReadSmsPermission = initialHasRead
+
         refreshPermissionsAndRole()
         refreshTrigger.tryEmit(Unit)
 
+        // Render immediately from Room summary cache on startup without waiting on Telephony.Sms
+        if (initialHasRead) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val cached = sortConversationThreads(
+                    conversationCacheDao.getAllSync().map { it.toConversationThread() }
+                )
+                if (cached.isNotEmpty() && !hasLoadedInboxOnce) {
+                    _uiState.update { state ->
+                        if (state.hasReadSmsPermission && !hasLoadedInboxOnce && state.allThreads.isEmpty()) {
+                            if (!cacheRenderedLogged) {
+                                cacheRenderedLogged = true
+                                val elapsedMs = SystemClock.elapsedRealtime() - viewModelCreatedAtMs
+                                Log.i(STARTUP_LOG_TAG, "Cache render: ${cached.size} threads in ${elapsedMs}ms")
+                            }
+                            state.copy(isLoading = false, allThreads = cached)
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                conversationCacheDao.clearAll()
+            }
+        }
+
         viewModelScope.launch {
-            smsRepository.observeSmsDatabaseChanges()
+            smsRepository.observeSmsDatabaseUriChanges()
                 .debounce(180L)
-                .collectLatest {
-                    refreshTrigger.tryEmit(Unit)
+                .collectLatest { uri ->
+                    val currentData = latestCombinedData
+                    if (uri != null && hasLoadedInboxOnce && currentData != null && _uiState.value.hasReadSmsPermission) {
+                        val handled = tryIncrementalThreadRefresh(uri, currentData)
+                        if (!handled) {
+                            refreshTrigger.tryEmit(Unit)
+                        }
+                    } else {
+                        refreshTrigger.tryEmit(Unit)
+                    }
                 }
         }
 
@@ -375,6 +440,7 @@ class SmsAppViewModel(
         viewModelScope.launch {
             combine(roomAndPrefsFlow, refreshTrigger) { data, _ -> data }
                 .collectLatest { data ->
+                    latestCombinedData = data
                     latestSenderMeta = data.senderMeta
                     latestMessageMeta = data.messageMeta
                     latestOtpSmsIds = data.otpRecords.mapTo(HashSet()) { it.smsId }
@@ -396,6 +462,17 @@ class SmsAppViewModel(
         val hasContacts = DefaultSmsRoleHelper.hasContactsPermission(ctx)
         val hasNotif = DefaultSmsRoleHelper.hasNotificationPermission(ctx)
 
+        val roleChanged = lastKnownIsDefaultSmsApp != null && lastKnownIsDefaultSmsApp != isDefault
+        val readPermChanged = lastKnownHasReadSmsPermission != null && lastKnownHasReadSmsPermission != hasRead
+        lastKnownIsDefaultSmsApp = isDefault
+        lastKnownHasReadSmsPermission = hasRead
+
+        if (roleChanged || readPermChanged || !hasRead) {
+            viewModelScope.launch(Dispatchers.IO) {
+                conversationCacheDao.clearAll()
+            }
+        }
+
         if (hasContacts) {
             smsRepository.clearContactCache()
         }
@@ -406,14 +483,81 @@ class SmsAppViewModel(
                 hasReadSmsPermission = hasRead,
                 hasSendSmsPermission = hasSend,
                 hasContactsPermission = hasContacts,
-                hasNotificationPermission = hasNotif
+                hasNotificationPermission = hasNotif,
+                allThreads = if (!hasRead) emptyList() else it.allThreads
             )
         }
         refreshTrigger.tryEmit(Unit)
     }
 
+    private suspend fun tryIncrementalThreadRefresh(
+        uri: Uri,
+        data: CombinedLocalData
+    ): Boolean {
+        val threadId = smsRepository.resolveThreadIdForUri(uri) ?: return false
+        val otpSmsIds = latestOtpSmsIds
+        val reminderSmsIds = latestReminderSmsIds
+        val reminderThreadIds = latestReminderThreadIds
+        val (effectiveLocalRead, effectiveLocalUnread) = effectiveReadState(data.prefs)
+
+        val updatedThread = smsRepository.loadSingleConversation(
+            threadId = threadId,
+            manualOverrides = data.prefs.senderCategoryOverrides,
+            senderMetaByNormalized = data.senderMeta,
+            messageMetaBySmsId = data.messageMeta,
+            otpSmsIds = otpSmsIds,
+            reminderSmsIds = reminderSmsIds,
+            reminderThreadIds = reminderThreadIds,
+            localReadTimestamps = effectiveLocalRead,
+            localUnreadThreadIds = effectiveLocalUnread
+        )
+
+        val diff = withContext(Dispatchers.IO) {
+            val result = mergeSingleThreadUpdate(_uiState.value.allThreads, threadId, updatedThread)
+            if (result.deletedThreadIds.isNotEmpty()) {
+                conversationCacheDao.deleteByThreadIds(result.deletedThreadIds)
+            }
+            if (result.upserts.isNotEmpty()) {
+                conversationCacheDao.upsertAll(result.upserts.map { it.toCacheEntity() })
+            }
+            result
+        }
+
+        if (diff.hasChanges) {
+            _uiState.update { it.copy(allThreads = diff.mergedThreads) }
+        }
+
+        if (updatedThread?.hasOtp == true) {
+            val liveOtps = smsRepository.loadOtpMessages(data.prefs.senderCategoryOverrides)
+                .filterNot { otp -> data.messageMeta[otp.smsId]?.isDeleted == true }
+            val mergedOtps = mergeOtpItems(liveOtps, data.otpRecords)
+            val expiredCount = smsRepository.countExpiredOtps(
+                data.prefs.senderCategoryOverrides,
+                olderThanHours = 24L
+            )
+            _uiState.update { it.copy(otpItems = mergedOtps, expiredOtpCount = expiredCount) }
+        }
+
+        val currentChat = _activeChat.value
+        if (currentChat.threadId == threadId) {
+            loadChatInternal(
+                threadId = currentChat.threadId,
+                address = currentChat.address,
+                overrides = data.prefs.senderCategoryOverrides,
+                senderMeta = data.senderMeta,
+                messageMeta = data.messageMeta,
+                otpSmsIds = otpSmsIds,
+                reminderSmsIds = reminderSmsIds
+            )
+        }
+        return true
+    }
+
     private suspend fun reloadInboxAndActiveChat(data: CombinedLocalData) {
         if (!_uiState.value.hasReadSmsPermission) {
+            withContext(Dispatchers.IO) {
+                conversationCacheDao.clearAll()
+            }
             val replicatedOnly = data.otpRecords.map { it.toOtpListItem() }
             _uiState.update {
                 it.copy(
@@ -508,10 +652,34 @@ class SmsAppViewModel(
                 .sortedByDescending { it.deletedAt }
         )
 
+        val diff = withContext(Dispatchers.IO) {
+            val result = diffConversationsByThreadId(
+                cached = _uiState.value.allThreads,
+                fresh = threads
+            )
+            if (result.deletedThreadIds.isNotEmpty()) {
+                conversationCacheDao.deleteByThreadIds(result.deletedThreadIds)
+            }
+            if (result.upserts.isNotEmpty()) {
+                conversationCacheDao.upsertAll(result.upserts.map { it.toCacheEntity() })
+            }
+            result
+        }
+
+        if (!firstProviderRefreshLogged) {
+            firstProviderRefreshLogged = true
+            val elapsedMs = SystemClock.elapsedRealtime() - viewModelCreatedAtMs
+            Log.i(
+                STARTUP_LOG_TAG,
+                "Provider refresh: ${threads.size} threads in ${elapsedMs}ms " +
+                    "(cacheHit=$cacheRenderedLogged, upserts=${diff.upserts.size}, deleted=${diff.deletedThreadIds.size})"
+            )
+        }
+
         _uiState.update {
             it.copy(
                 isLoading = false,
-                allThreads = threads,
+                allThreads = diff.mergedThreads,
                 otpItems = mergedOtps,
                 expiredOtpCount = expiredCount
             )
@@ -537,13 +705,15 @@ class SmsAppViewModel(
     ): List<OtpListItem> {
         val byId = LinkedHashMap<Long, OtpListItem>()
         liveOtps.forEach { byId[it.smsId] = it }
-        savedRecords.forEach { record ->
-            if (!byId.containsKey(record.smsId)) {
-                byId[record.smsId] = record.toOtpListItem()
-            } else {
-                byId[record.smsId] = byId.getValue(record.smsId).copy(isReplicatedRecord = true)
+        savedRecords
+            .filter { com.example.domain.OtpDetectionPolicy.isOtpCandidate(it.body) }
+            .forEach { record ->
+                if (!byId.containsKey(record.smsId)) {
+                    byId[record.smsId] = record.toOtpListItem()
+                } else {
+                    byId[record.smsId] = byId.getValue(record.smsId).copy(isReplicatedRecord = true)
+                }
             }
-        }
         return byId.values.sortedByDescending { it.timestamp }
     }
 
@@ -1571,6 +1741,10 @@ class SmsAppViewModel(
         viewModelScope.launch { prefsRepository.setSensitiveOtpClipboard(enabled) }
     }
 
+    fun setShowOtpOnLockScreen(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setShowOtpOnLockScreen(enabled) }
+    }
+
     fun sweepExpiredOtpsNow() {
         viewModelScope.launch {
             if (!_uiState.value.isDefaultSmsApp) {
@@ -1895,5 +2069,7 @@ class SmsAppViewModel(
                 if (item.isIgnored) item.copy(isIgnored = false) else item
             }
         }
+
+        private const val STARTUP_LOG_TAG = "SmsStartup"
     }
 }

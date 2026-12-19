@@ -311,7 +311,8 @@ class ReminderDeduplicationTest {
                 SmsManagerDatabase.MIGRATION_1_2,
                 SmsManagerDatabase.MIGRATION_2_3,
                 SmsManagerDatabase.MIGRATION_3_4,
-                SmsManagerDatabase.MIGRATION_4_5
+                SmsManagerDatabase.MIGRATION_4_5,
+                SmsManagerDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -387,7 +388,8 @@ class ReminderDeduplicationTest {
                 SmsManagerDatabase.MIGRATION_1_2,
                 SmsManagerDatabase.MIGRATION_2_3,
                 SmsManagerDatabase.MIGRATION_3_4,
-                SmsManagerDatabase.MIGRATION_4_5
+                SmsManagerDatabase.MIGRATION_4_5,
+                SmsManagerDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -400,6 +402,63 @@ class ReminderDeduplicationTest {
             assertTrue("Completed state must survive 4->5 migration", saved.isCompleted)
             assertFalse("isIgnored must default to false after 4->5 migration", saved.isIgnored)
             assertEquals("BILL_CREDIT_CARD|hdfcbk|2026-12-27|12000", saved.dedupeKey)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun migration5To6CreatesConversationCacheTable() = runTest {
+        val dbName = "migration_5_6_test.db"
+        context.deleteDatabase(dbName)
+
+        val helperConfig = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(5) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    SmsManagerDatabase.MIGRATION_1_2.migrate(db)
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS `otp_records` (
+                            `smsId` INTEGER NOT NULL,
+                            `threadId` INTEGER NOT NULL,
+                            `address` TEXT NOT NULL,
+                            `displayName` TEXT NOT NULL,
+                            `body` TEXT NOT NULL,
+                            `otpCode` TEXT NOT NULL,
+                            `timestamp` INTEGER NOT NULL,
+                            `copiedAt` INTEGER NOT NULL,
+                            PRIMARY KEY(`smsId`)
+                        )
+                        """.trimIndent()
+                    )
+                    SmsManagerDatabase.MIGRATION_2_3.migrate(db)
+                    SmsManagerDatabase.MIGRATION_3_4.migrate(db)
+                    SmsManagerDatabase.MIGRATION_4_5.migrate(db)
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+
+        val openHelper = FrameworkSQLiteOpenHelperFactory().create(helperConfig)
+        openHelper.writableDatabase.close()
+        openHelper.close()
+
+        val migratedDb = Room.databaseBuilder(context, SmsManagerDatabase::class.java, dbName)
+            .addMigrations(
+                SmsManagerDatabase.MIGRATION_1_2,
+                SmsManagerDatabase.MIGRATION_2_3,
+                SmsManagerDatabase.MIGRATION_3_4,
+                SmsManagerDatabase.MIGRATION_4_5,
+                SmsManagerDatabase.MIGRATION_5_6
+            )
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            assertTrue(migratedDb.conversationCacheDao().getAllSync().isEmpty())
         } finally {
             migratedDb.close()
             context.deleteDatabase(dbName)

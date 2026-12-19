@@ -18,6 +18,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.DefaultSmsRoleHelper
 import com.example.data.local.ReminderEntity
+import com.example.domain.OtpDetectionPolicy
 import com.example.domain.ReminderType
 import com.example.model.ClassificationResult
 import com.example.model.SmsCategory
@@ -25,6 +26,37 @@ import com.example.sms.worker.ReminderNotificationStage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+data class OtpNotificationSpec(
+    val title: String,
+    val subText: String,
+    val collapsedText: String,
+    val bigText: String,
+    val isPrivateOnLockScreen: Boolean,
+    val publicTitle: String,
+    val publicText: String,
+    val actions: List<String>
+)
+
+fun buildOtpNotificationSpec(
+    otpCode: String,
+    senderDisplayName: String,
+    body: String,
+    showOtpOnLockScreen: Boolean
+): OtpNotificationSpec = OtpNotificationSpec(
+    title = "OTP $otpCode",
+    subText = senderDisplayName,
+    collapsedText = "$senderDisplayName · $body",
+    bigText = body,
+    isPrivateOnLockScreen = !showOtpOnLockScreen,
+    publicTitle = "OTP received",
+    publicText = "Unlock to view message",
+    actions = listOf(
+        NotificationActionReceiver.ACTION_COPY_OTP,
+        NotificationActionReceiver.ACTION_DELETE_MESSAGE,
+        NotificationActionReceiver.ACTION_MARK_READ
+    )
+)
 
 object SmsNotificationHelper {
 
@@ -95,16 +127,26 @@ object SmsNotificationHelper {
         address: String,
         displayName: String,
         body: String,
-        classification: ClassificationResult
+        classification: ClassificationResult,
+        showOtpOnLockScreen: Boolean = false
     ) {
         if (!DefaultSmsRoleHelper.hasNotificationPermission(context)) return
         createNotificationChannels(context)
 
-        val channelId = when (classification.category) {
-            SmsCategory.PERSONAL -> CHANNEL_PERSONAL
-            SmsCategory.OTPS -> CHANNEL_OTP
-            SmsCategory.TRANSACTIONS -> CHANNEL_TRANSACTIONS
-            SmsCategory.PROMOTIONS -> CHANNEL_PROMOTIONS
+        val otpCode = classification.extractedOtp
+            ?.takeIf { it.isNotBlank() && OtpDetectionPolicy.isOtpCandidate(body) }
+        val isOtpNotification = otpCode != null
+        val timestamp = System.currentTimeMillis()
+
+        val channelId = if (isOtpNotification) {
+            CHANNEL_OTP
+        } else {
+            when (classification.category) {
+                SmsCategory.PERSONAL -> CHANNEL_PERSONAL
+                SmsCategory.OTPS -> CHANNEL_OTP
+                SmsCategory.TRANSACTIONS -> CHANNEL_TRANSACTIONS
+                SmsCategory.PROMOTIONS -> CHANNEL_PROMOTIONS
+            }
         }
 
         val notificationId = computeNotificationId(threadId, address)
@@ -136,42 +178,56 @@ object SmsNotificationHelper {
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.sym_action_chat)
-            .setContentTitle(displayName)
-            .setContentText(body)
             .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
             .setGroup(GROUP_SMS_MESSAGES)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(
-                when (classification.category) {
-                    SmsCategory.PERSONAL, SmsCategory.OTPS -> NotificationCompat.PRIORITY_HIGH
-                    SmsCategory.TRANSACTIONS -> NotificationCompat.PRIORITY_DEFAULT
-                    SmsCategory.PROMOTIONS -> NotificationCompat.PRIORITY_LOW
+                when {
+                    isOtpNotification -> NotificationCompat.PRIORITY_HIGH
+                    classification.category == SmsCategory.PERSONAL ||
+                        classification.category == SmsCategory.OTPS -> NotificationCompat.PRIORITY_HIGH
+                    classification.category == SmsCategory.TRANSACTIONS -> NotificationCompat.PRIORITY_DEFAULT
+                    else -> NotificationCompat.PRIORITY_LOW
                 }
             )
 
-        if (classification.category == SmsCategory.PERSONAL) {
-            val senderPerson = Person.Builder().setName(displayName).build()
-            val messagingStyle = NotificationCompat.MessagingStyle(
-                Person.Builder().setName("Me").build()
-            ).addMessage(body, System.currentTimeMillis(), senderPerson)
-            builder.setStyle(messagingStyle)
-        } else {
-            val subHeader = buildString {
-                append(classification.category.label)
-                classification.transactionInfo?.amountDisplay?.let {
-                    append(" · ")
-                    append(it)
-                }
-            }
-            builder.setSubText(subHeader)
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        }
+        if (isOtpNotification && otpCode != null) {
+            val spec = buildOtpNotificationSpec(
+                otpCode = otpCode,
+                senderDisplayName = displayName,
+                body = body,
+                showOtpOnLockScreen = showOtpOnLockScreen
+            )
+            val titleText = context.getString(R.string.notif_otp_title, otpCode)
+            builder
+                .setContentTitle(titleText)
+                .setSubText(spec.subText)
+                .setContentText(spec.collapsedText)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(titleText)
+                        .setSummaryText(spec.subText)
+                        .bigText(spec.bigText)
+                )
 
-        // Inline Copy OTP action when an OTP code is extracted (replicates into Manage OTPs)
-        val otpCode = classification.extractedOtp
-        if (!otpCode.isNullOrBlank()) {
+            if (spec.isPrivateOnLockScreen) {
+                val publicNotification = NotificationCompat.Builder(context, channelId)
+                    .setSmallIcon(android.R.drawable.sym_action_chat)
+                    .setContentTitle(context.getString(R.string.notif_otp_public_title))
+                    .setContentText(context.getString(R.string.notif_otp_public_text))
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .build()
+                builder
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicNotification)
+            } else {
+                builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            }
+
+            // Action 1: Copy OTP (sensitive clipboard, replicates to Manage OTPs, dismisses)
             val copyOtpIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                 action = NotificationActionReceiver.ACTION_COPY_OTP
                 putExtra(NotificationActionReceiver.EXTRA_OTP_CODE, otpCode)
@@ -180,7 +236,7 @@ object SmsNotificationHelper {
                 putExtra(NotificationActionReceiver.EXTRA_ADDRESS, address)
                 putExtra(NotificationActionReceiver.EXTRA_DISPLAY_NAME, displayName)
                 putExtra(NotificationActionReceiver.EXTRA_BODY, body)
-                putExtra(NotificationActionReceiver.EXTRA_TIMESTAMP, System.currentTimeMillis())
+                putExtra(NotificationActionReceiver.EXTRA_TIMESTAMP, timestamp)
                 putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             }
             val copyOtpPendingIntent = PendingIntent.getBroadcast(
@@ -191,50 +247,102 @@ object SmsNotificationHelper {
             )
             builder.addAction(
                 android.R.drawable.ic_menu_edit,
-                context.getString(R.string.notif_action_copy_otp, otpCode),
+                context.getString(R.string.notif_action_copy),
                 copyOtpPendingIntent
             )
-        }
 
-        // Inline Quick Reply on Personal SMS when Default SMS App with SEND_SMS permission
-        if (classification.category == SmsCategory.PERSONAL &&
-            address.isNotBlank() &&
-            DefaultSmsRoleHelper.hasSendSmsPermission(context)
-        ) {
-            val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY)
-                .setLabel("Reply to $displayName")
-                .build()
-            val replyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
-                action = NotificationActionReceiver.ACTION_DIRECT_REPLY
-                putExtra(NotificationActionReceiver.EXTRA_ADDRESS, address)
+            // Action 2: Delete (soft-deletes into Deleted, dismisses, updates unread/badges)
+            val deleteIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_DELETE_MESSAGE
+                putExtra(NotificationActionReceiver.EXTRA_MESSAGE_ID, messageId)
                 putExtra(NotificationActionReceiver.EXTRA_THREAD_ID, threadId)
+                putExtra(NotificationActionReceiver.EXTRA_ADDRESS, address)
+                putExtra(NotificationActionReceiver.EXTRA_DISPLAY_NAME, displayName)
+                putExtra(NotificationActionReceiver.EXTRA_BODY, body)
+                putExtra(NotificationActionReceiver.EXTRA_TIMESTAMP, timestamp)
                 putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             }
-            val replyFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-            val replyPendingIntent = PendingIntent.getBroadcast(
+            val deletePendingIntent = PendingIntent.getBroadcast(
                 context,
-                notificationId + 50_000,
-                replyIntent,
-                replyFlags
+                notificationId + 60_000,
+                deleteIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val replyAction = NotificationCompat.Action.Builder(
-                android.R.drawable.ic_menu_send,
-                "Reply",
-                replyPendingIntent
+            builder.addAction(
+                android.R.drawable.ic_menu_delete,
+                context.getString(R.string.notif_action_delete),
+                deletePendingIntent
             )
-                .addRemoteInput(remoteInput)
-                .setAllowGeneratedReplies(true)
-                .build()
-            builder.addAction(replyAction)
-        }
 
-        // Inline Mark as Read action
-        builder.addAction(
-            android.R.drawable.ic_menu_view,
-            context.getString(R.string.notif_action_mark_read),
-            markReadPendingIntent
-        )
+            // Action 3: Mark as Read
+            builder.addAction(
+                android.R.drawable.ic_menu_view,
+                context.getString(R.string.notif_action_mark_read),
+                markReadPendingIntent
+            )
+        } else {
+            builder
+                .setContentTitle(displayName)
+                .setContentText(body)
+
+            if (classification.category == SmsCategory.PERSONAL) {
+                val senderPerson = Person.Builder().setName(displayName).build()
+                val messagingStyle = NotificationCompat.MessagingStyle(
+                    Person.Builder().setName("Me").build()
+                ).addMessage(body, timestamp, senderPerson)
+                builder.setStyle(messagingStyle)
+            } else {
+                val subHeader = buildString {
+                    append(classification.category.label)
+                    classification.transactionInfo?.amountDisplay?.let {
+                        append(" · ")
+                        append(it)
+                    }
+                }
+                builder.setSubText(subHeader)
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            }
+
+            // Inline Quick Reply on Personal SMS when Default SMS App with SEND_SMS permission
+            if (classification.category == SmsCategory.PERSONAL &&
+                address.isNotBlank() &&
+                DefaultSmsRoleHelper.hasSendSmsPermission(context)
+            ) {
+                val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY)
+                    .setLabel("Reply to $displayName")
+                    .build()
+                val replyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                    action = NotificationActionReceiver.ACTION_DIRECT_REPLY
+                    putExtra(NotificationActionReceiver.EXTRA_ADDRESS, address)
+                    putExtra(NotificationActionReceiver.EXTRA_THREAD_ID, threadId)
+                    putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                }
+                val replyFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val replyPendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    notificationId + 50_000,
+                    replyIntent,
+                    replyFlags
+                )
+                val replyAction = NotificationCompat.Action.Builder(
+                    android.R.drawable.ic_menu_send,
+                    "Reply",
+                    replyPendingIntent
+                )
+                    .addRemoteInput(remoteInput)
+                    .setAllowGeneratedReplies(true)
+                    .build()
+                builder.addAction(replyAction)
+            }
+
+            // Inline Mark as Read action
+            builder.addAction(
+                android.R.drawable.ic_menu_view,
+                context.getString(R.string.notif_action_mark_read),
+                markReadPendingIntent
+            )
+        }
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())

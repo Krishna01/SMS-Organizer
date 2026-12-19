@@ -69,6 +69,7 @@ fun ManageOtpsScreen(
     onOpenOtpThread: (OtpListItem) -> Unit,
     onToggleAutoMarkReadOnCopy: (Boolean) -> Unit,
     onToggleSensitiveClipboard: (Boolean) -> Unit,
+    onToggleShowOtpOnLockScreen: (Boolean) -> Unit,
     onToggleAutoDeleteOtps: (Boolean) -> Unit,
     onSweepExpiredOtpsNow: () -> Unit
 ) {
@@ -170,6 +171,32 @@ fun ManageOtpsScreen(
                                 checked = prefs.sensitiveOtpClipboard,
                                 onCheckedChange = onToggleSensitiveClipboard,
                                 modifier = Modifier.testTag("otp_sensitive_clip_switch")
+                            )
+                        }
+
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.otp_lock_screen_title),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = stringResource(R.string.otp_lock_screen_sub),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Switch(
+                                checked = prefs.showOtpOnLockScreen,
+                                onCheckedChange = onToggleShowOtpOnLockScreen,
+                                modifier = Modifier.testTag("otp_show_lock_screen_switch")
                             )
                         }
                     }
@@ -403,7 +430,7 @@ private fun OtpRecordCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 OtpCopyPill(
                     otpCode = item.otpCode,
                     onCopy = onCopy,

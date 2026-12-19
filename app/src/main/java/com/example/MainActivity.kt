@@ -509,6 +509,7 @@ private fun SmsManagerAppContent(
                 },
                 onToggleAutoMarkReadOnCopy = viewModel::setAutoMarkReadOnOtpCopy,
                 onToggleSensitiveClipboard = viewModel::setSensitiveOtpClipboard,
+                onToggleShowOtpOnLockScreen = viewModel::setShowOtpOnLockScreen,
                 onToggleAutoDeleteOtps = viewModel::setAutoDeleteOtps,
                 onSweepExpiredOtpsNow = viewModel::sweepExpiredOtpsNow
             )

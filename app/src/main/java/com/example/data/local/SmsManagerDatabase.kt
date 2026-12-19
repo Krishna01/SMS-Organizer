@@ -13,9 +13,10 @@ import com.example.domain.ReminderParser
         OtpRecordEntity::class,
         SenderMetaEntity::class,
         MessageMetaEntity::class,
-        ReminderEntity::class
+        ReminderEntity::class,
+        ConversationCacheEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class SmsManagerDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class SmsManagerDatabase : RoomDatabase() {
     abstract fun senderMetaDao(): SenderMetaDao
     abstract fun messageMetaDao(): MessageMetaDao
     abstract fun reminderDao(): ReminderDao
+    abstract fun conversationCacheDao(): ConversationCacheDao
 
     companion object {
         private const val DB_NAME = "sms_manager_local.db"
@@ -161,6 +163,44 @@ abstract class SmsManagerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `conversation_cache` (
+                        `threadId` INTEGER NOT NULL,
+                        `address` TEXT NOT NULL,
+                        `normalizedAddress` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `isSavedContact` INTEGER NOT NULL,
+                        `latestSnippet` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL,
+                        `unreadCount` INTEGER NOT NULL,
+                        `messageCount` INTEGER NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `isManualOverride` INTEGER NOT NULL,
+                        `latestOtp` TEXT,
+                        `txBankName` TEXT,
+                        `txAmountDisplay` TEXT,
+                        `txDirection` TEXT,
+                        `txAccountHint` TEXT,
+                        `isPinned` INTEGER NOT NULL,
+                        `pinnedAt` INTEGER NOT NULL,
+                        `isMuted` INTEGER NOT NULL,
+                        `isBlocked` INTEGER NOT NULL,
+                        `isArchived` INTEGER NOT NULL,
+                        `hasOtp` INTEGER NOT NULL,
+                        `hasStarred` INTEGER NOT NULL,
+                        `hasReminder` INTEGER NOT NULL,
+                        `latestSmsId` INTEGER NOT NULL,
+                        `latestBody` TEXT NOT NULL,
+                        PRIMARY KEY(`threadId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var instance: SmsManagerDatabase? = null
 
@@ -171,7 +211,13 @@ abstract class SmsManagerDatabase : RoomDatabase() {
                     SmsManagerDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6
+                    )
                     .build()
                     .also { instance = it }
             }

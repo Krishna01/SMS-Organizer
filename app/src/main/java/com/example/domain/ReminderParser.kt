@@ -48,18 +48,18 @@ object ReminderParser {
         RegexOption.IGNORE_CASE
     )
 
-    // Currency pattern supporting ₹, Rs., Rs, INR (prefix or suffix) with Indian comma grouping (e.g. 1,24,500.50)
+    // Currency pattern supporting ₹, Rs., Rs, INR (prefix or suffix) with plain digits or Indian/Western grouping
     private val amountTokenPattern =
-        """(?:(?:INR|Rs\.?|₹)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?))|(?:([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)\s*(?:INR|Rs\.?))"""
+        """(?:(?:INR|Rs\.?|₹)\s*(\d+(?:,\d{2,3})*(?:\.\d{1,2})?))|(?:(\d+(?:,\d{2,3})*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?))"""
     private val amountRegex = Regex(amountTokenPattern, RegexOption.IGNORE_CASE)
 
     // Credit card labeled amounts
     private val totalDueRegex = Regex(
-        """(?:total\s+(?:amt\.?|amount)?\s*due|tad|statement\s+(?:balance|amount|amt)|bill\s+(?:amount|amt)|amt\.?\s*due)\s*(?:is|:|-|of)?\s*(?:INR|Rs\.?|₹)?\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)""",
+        """(?:total\s+(?:amt\.?|amount)?\s*due|tad|statement\s+(?:balance|amount|amt)|bill\s+(?:amount|amt)|amt\.?\s*due)\s*(?:is|:|-|of)?\s*(?:INR|Rs\.?|₹)?\s*(\d+(?:,\d{2,3})*(?:\.\d{1,2})?)""",
         RegexOption.IGNORE_CASE
     )
     private val minDueRegex = Regex(
-        """(?:min(?:imum)?\.?\s*(?:amt\.?|amount)?\s*due|mad)\s*(?:is|:|-|of)?\s*(?:INR|Rs\.?|₹)?\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)""",
+        """(?:min(?:imum)?\.?\s*(?:amt\.?|amount)?\s*due|mad)\s*(?:is|:|-|of)?\s*(?:INR|Rs\.?|₹)?\s*(\d+(?:,\d{2,3})*(?:\.\d{1,2})?)""",
         RegexOption.IGNORE_CASE
     )
 

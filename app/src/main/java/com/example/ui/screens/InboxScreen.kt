@@ -47,9 +47,9 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +61,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -89,6 +90,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
@@ -101,16 +103,15 @@ import com.example.ui.components.CategoryEmptyState
 import com.example.ui.components.ConversationStatusBadgesRow
 import com.example.ui.components.DefaultSmsSetupBanner
 import com.example.ui.components.InlineOtpReminderIcons
+import com.example.ui.components.InlineTransactionAmountBadge
 import com.example.ui.components.OtpCopyPill
 import com.example.ui.components.PermissionOnboardingView
 import com.example.ui.components.SenderAvatar
 import com.example.ui.components.SenderCategoryOverrideDialog
 import com.example.ui.components.SenderSelectionTopBar
-import com.example.ui.components.TransactionBadgesRow
 import com.example.ui.components.formatRelativeTimestamp
 import com.example.ui.components.inboxTabIcon
 import com.example.ui.theme.LocalSmsSemanticColors
-import com.example.ui.theme.TimestampMonoStyle
 import com.example.ui.viewmodel.SmsUiState
 
 enum class InboxOverflowMenuItem {
@@ -228,18 +229,21 @@ fun InboxScreen(
                         uiState.selectedTab != InboxTab.REMINDERS &&
                         !isSelectionMode
                     ) {
-                        ExtendedFloatingActionButton(
+                        SmallFloatingActionButton(
                             onClick = onOpenCompose,
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = stringResource(R.string.new_message)
-                                )
-                            },
-                            text = { Text("New SMS") },
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.testTag("compose_fab")
-                        )
+                            shape = CircleShape,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("compose_fab")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = stringResource(R.string.new_message),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 },
                 bottomBar = {
@@ -401,8 +405,11 @@ fun InboxScreen(
                                 }
                             }
 
-                            val isInitialLoading = uiState.isLoading ||
-                                (pagedThreads.loadState.refresh is LoadState.Loading && pagedThreads.itemCount == 0 && visibleThreads.isNotEmpty())
+                            val isInitialLoading = uiState.isLoading && visibleThreads.isEmpty()
+                            val isPagingFirstFrame = !uiState.isLoading &&
+                                visibleThreads.isNotEmpty() &&
+                                pagedThreads.itemCount == 0 &&
+                                pagedThreads.loadState.refresh is LoadState.Loading
 
                             if (isInitialLoading) {
                                 item(key = "loading") {
@@ -415,6 +422,8 @@ fun InboxScreen(
                                         CircularProgressIndicator()
                                     }
                                 }
+                            } else if (isPagingFirstFrame) {
+                                // Cached rows are ready; wait for first Paging emission without spinner or empty flash
                             } else if (visibleThreads.isEmpty()) {
                                 item(key = "empty") {
                                     if (uiState.unreadOnlyFilter) {
@@ -995,7 +1004,13 @@ private fun ConversationCard(
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
-                            if (!hasTxSummaryLine) {
+                            if (hasTxSummaryLine && txInfo != null) {
+                                InlineTransactionAmountBadge(
+                                    info = txInfo,
+                                    threadId = thread.threadId
+                                )
+                            }
+                            if (thread.hasOtp || thread.hasReminder) {
                                 InlineOtpReminderIcons(
                                     hasOtp = thread.hasOtp,
                                     hasReminder = thread.hasReminder,
@@ -1006,7 +1021,12 @@ private fun ConversationCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = formatRelativeTimestamp(thread.timestamp),
-                            style = TimestampMonoStyle,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp,
+                                letterSpacing = (-0.1).sp,
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = if (isUnread) cs.primary else cs.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false
@@ -1085,22 +1105,11 @@ private fun ConversationCard(
 
                     val otpCode = thread.latestOtp
                     if (!otpCode.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         OtpCopyPill(
                             otpCode = otpCode,
                             onCopy = { onCopyOtp(otpCode) },
                             testTag = "card_copy_otp_${thread.threadId}"
-                        )
-                    }
-
-                    if (hasTxSummaryLine) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        TransactionBadgesRow(
-                            info = txInfo,
-                            compact = true,
-                            hasOtp = thread.hasOtp,
-                            hasReminder = thread.hasReminder,
-                            threadId = thread.threadId
                         )
                     }
                 }

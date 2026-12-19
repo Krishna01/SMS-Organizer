@@ -125,6 +125,7 @@ data class UserPreferences(
     val autoDeleteOtpsEnabled: Boolean = false,
     val autoMarkReadOnOtpCopy: Boolean = true,
     val sensitiveOtpClipboard: Boolean = true,
+    val showOtpOnLockScreen: Boolean = false,
     val lastOtpSweepTimestamp: Long = 0L,
     val lastOtpSweepCount: Int = 0,
     val lastBackupTimestamp: Long = 0L,

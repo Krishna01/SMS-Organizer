@@ -508,4 +508,18 @@ class ReminderParserTest {
         val sms = "Axis Bank: Rs. 2,499.00 spent on your Credit Card XX7788 at AMAZON on 18-Dec-2026. Avl limit Rs. 84,500."
         assertNull(ReminderParser.parse("AD-AXISBK", "Axis Bank", sms, refTimestamp))
     }
+
+    @Test
+    fun amountParsing_handlesPlainAndGroupedAmounts() {
+        assertEquals("₹1500", ReminderParser.extractFirstAmount("BESCOM bill of Rs.1500 is due."))
+        assertEquals("₹1,23,456.78", ReminderParser.extractFirstAmount("Total due Rs 1,23,456.78 on card."))
+        assertEquals("₹15000.00", ReminderParser.extractFirstAmount("Pay INR 15000.00 before due date."))
+        assertEquals("₹25000", ReminderParser.extractFirstAmount("Amount 25000 Rs due soon."))
+
+        val sms = "HDFC Bank Credit Card XX4598 Total Amt Due: Rs.15000.00. Min Amt Due: Rs.1500. Due Date: 28-Dec-2026."
+        val parsed = ReminderParser.parse("AD-HDFCBK", "HDFC Bank", sms, refTimestamp)
+        assertNotNull(parsed)
+        assertEquals("₹15000.00", parsed!!.amountDisplay)
+        assertEquals("₹1500", parsed.minDueDisplay)
+    }
 }

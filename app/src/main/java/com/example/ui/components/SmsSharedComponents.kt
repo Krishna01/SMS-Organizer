@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,17 +106,24 @@ fun inboxTabIcon(tab: InboxTab): ImageVector = when (tab) {
     InboxTab.REMINDERS -> Icons.AutoMirrored.Filled.EventNote
 }
 
-fun formatRelativeTimestamp(timestamp: Long): String {
+fun formatRelativeTimestamp(
+    timestamp: Long,
+    nowMillis: Long = System.currentTimeMillis()
+): String {
     if (timestamp <= 0L) return ""
-    val now = Calendar.getInstance()
+    val now = Calendar.getInstance().apply { timeInMillis = nowMillis }
     val target = Calendar.getInstance().apply { timeInMillis = timestamp }
+    val yesterdayCal = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+
     val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
     val sameDay = sameYear && now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
-    val yesterday = sameYear && now.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR) == 1
+    val isYesterday = yesterdayCal.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
+        yesterdayCal.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
+    val timeText = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestamp))
 
     return when {
-        sameDay -> SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestamp))
-        yesterday -> "Yesterday"
+        sameDay -> "Today, $timeText"
+        isYesterday -> "Yesterday, $timeText"
         sameYear -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(timestamp))
         else -> SimpleDateFormat("dd/MM/yy", Locale.getDefault()).format(Date(timestamp))
     }
@@ -238,6 +246,69 @@ fun SenderAvatar(
 }
 
 @Composable
+fun CompactActionPill(
+    text: String,
+    onClick: () -> Unit,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    leadingIconDescription: String? = null,
+    trailingIcon: ImageVector? = null,
+    border: BorderStroke? = null,
+    textStyle: TextStyle = MaterialTheme.typography.labelMedium,
+    cornerRadius: Dp = 9.dp,
+    testTag: String? = null
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(shape)
+            .clickable(onClick = onClick)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    ) {
+        Surface(
+            shape = shape,
+            color = containerColor,
+            border = border,
+            modifier = Modifier.heightIn(min = 34.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (leadingIcon != null) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = leadingIconDescription,
+                        tint = contentColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Text(
+                    text = text,
+                    style = textStyle,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (trailingIcon != null) {
+                    Icon(
+                        imageVector = trailingIcon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun OtpCopyPill(
     otpCode: String,
     onCopy: () -> Unit,
@@ -264,39 +335,27 @@ fun OtpCopyPill(
         label = "otp_pill_fg"
     )
 
-    Surface(
+    CompactActionPill(
+        text = if (copiedRecently) "Copied $otpCode" else "Copy $otpCode",
         onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             copiedRecently = true
             onCopy()
         },
-        shape = RoundedCornerShape(12.dp),
-        color = bgColor,
-        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.25f)),
+        containerColor = bgColor,
+        contentColor = fgColor,
+        leadingIcon = if (copiedRecently) Icons.Filled.Check else Icons.Filled.ContentCopy,
+        leadingIconDescription = stringResource(R.string.copy_otp, otpCode),
+        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.22f)),
+        textStyle = OtpCodeTextStyle.copy(
+            fontSize = MaterialTheme.typography.labelMedium.fontSize,
+            lineHeight = MaterialTheme.typography.labelMedium.lineHeight,
+            letterSpacing = 0.6.sp
+        ),
+        cornerRadius = 9.dp,
+        testTag = testTag,
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = if (copiedRecently) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                contentDescription = stringResource(R.string.copy_otp, otpCode),
-                tint = fgColor,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = if (copiedRecently) "Copied $otpCode" else "Copy $otpCode",
-                style = OtpCodeTextStyle,
-                color = fgColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
+    )
 }
 
 @Composable
@@ -396,26 +455,7 @@ fun TransactionBadgesRow(
         }
 
         // Amount + Direction semantic pill
-        val (dirBg, dirFg, dirLabel, dirIcon) = when (info.direction) {
-            TransactionDirection.DEBIT -> Quad(
-                semantics.debitContainer,
-                semantics.onDebitContainer,
-                stringResource(R.string.tx_debited),
-                Icons.AutoMirrored.Filled.CallMade
-            )
-            TransactionDirection.CREDIT -> Quad(
-                semantics.creditContainer,
-                semantics.onCreditContainer,
-                stringResource(R.string.tx_credited),
-                Icons.AutoMirrored.Filled.CallReceived
-            )
-            TransactionDirection.INFO -> Quad(
-                cs.primaryContainer,
-                cs.onPrimaryContainer,
-                stringResource(R.string.tx_alert),
-                Icons.Filled.AccountBalance
-            )
-        }
+        val (dirBg, dirFg, dirLabel, dirIcon) = transactionDirectionVisuals(info.direction)
 
         Surface(
             modifier = Modifier.align(Alignment.CenterVertically),
@@ -459,6 +499,80 @@ fun TransactionBadgesRow(
                 modifier = Modifier.align(Alignment.CenterVertically)
             )
         }
+    }
+}
+
+@Composable
+fun InlineTransactionAmountBadge(
+    info: TransactionInfo,
+    threadId: Long,
+    modifier: Modifier = Modifier
+) {
+    val (dirBg, dirFg, dirLabel, dirIcon) = transactionDirectionVisuals(info.direction)
+    val labelText = if (!info.amountDisplay.isNullOrBlank()) {
+        "$dirLabel ${info.amountDisplay}"
+    } else {
+        dirLabel
+    }
+
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = dirBg,
+        modifier = modifier.testTag("thread_badge_tx_$threadId")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Icon(
+                imageVector = dirIcon,
+                contentDescription = dirLabel,
+                tint = dirFg,
+                modifier = Modifier.size(11.dp)
+            )
+            Text(
+                text = labelText,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = dirFg,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip
+            )
+        }
+    }
+}
+
+@Composable
+private fun transactionDirectionVisuals(
+    direction: TransactionDirection
+): Quad<Color, Color, String, ImageVector> {
+    val semantics = LocalSmsSemanticColors.current
+    val cs = MaterialTheme.colorScheme
+    return when (direction) {
+        TransactionDirection.DEBIT -> Quad(
+            semantics.debitContainer,
+            semantics.onDebitContainer,
+            stringResource(R.string.tx_debited),
+            Icons.AutoMirrored.Filled.CallMade
+        )
+        TransactionDirection.CREDIT -> Quad(
+            semantics.creditContainer,
+            semantics.onCreditContainer,
+            stringResource(R.string.tx_credited),
+            Icons.AutoMirrored.Filled.CallReceived
+        )
+        TransactionDirection.INFO -> Quad(
+            cs.primaryContainer,
+            cs.onPrimaryContainer,
+            stringResource(R.string.tx_alert),
+            Icons.Filled.AccountBalance
+        )
     }
 }
 

@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.telephony.SmsMessage
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -16,11 +18,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -63,6 +68,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -71,13 +77,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -91,6 +101,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.example.R
 import com.example.model.SmsCategory
 import com.example.model.SmsDeliveryStatus
@@ -165,9 +177,59 @@ fun ChatDetailScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(chatState.messages.size) {
-        if (chatState.messages.isNotEmpty()) {
-            listState.animateScrollToItem(chatState.messages.lastIndex)
+    val coroutineScope = rememberCoroutineScope()
+    val reversedMessages = remember(chatState.messages) { chatState.messages.asReversed() }
+    val isScrolledUp by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120
+        }
+    }
+    val isNearBottom by remember {
+        derivedStateOf { listState.firstVisibleItemIndex <= 1 }
+    }
+
+    var lastSeenLatestId by remember(chatState.threadId, chatState.address) {
+        mutableStateOf<Long?>(null)
+    }
+    var pendingScrollOnSend by remember(chatState.threadId, chatState.address) {
+        mutableStateOf(false)
+    }
+    var unreadArrivedWhileScrolledUp by remember(chatState.threadId, chatState.address) {
+        mutableIntStateOf(0)
+    }
+
+    LaunchedEffect(isScrolledUp) {
+        if (!isScrolledUp) {
+            unreadArrivedWhileScrolledUp = 0
+        }
+    }
+
+    LaunchedEffect(reversedMessages.firstOrNull()?.id, pendingScrollOnSend) {
+        val newest = reversedMessages.firstOrNull() ?: return@LaunchedEffect
+        val prevLatestId = lastSeenLatestId
+        if (prevLatestId == null) {
+            // Initial load: reverseLayout=true anchors index 0 (newest) at the bottom with no animation
+            lastSeenLatestId = newest.id
+            if (pendingScrollOnSend) {
+                pendingScrollOnSend = false
+            }
+            return@LaunchedEffect
+        }
+        if (newest.id != prevLatestId) {
+            val prevIndex = reversedMessages.indexOfFirst { it.id == prevLatestId }
+            val arrivedCount = if (prevIndex > 0) prevIndex else 1
+            lastSeenLatestId = newest.id
+            if (pendingScrollOnSend || isNearBottom || !newest.isIncoming) {
+                pendingScrollOnSend = false
+                unreadArrivedWhileScrolledUp = 0
+                listState.animateScrollToItem(0)
+            } else {
+                unreadArrivedWhileScrolledUp += arrivedCount
+            }
+        } else if (pendingScrollOnSend) {
+            pendingScrollOnSend = false
+            unreadArrivedWhileScrolledUp = 0
+            listState.animateScrollToItem(0)
         }
     }
 
@@ -476,69 +538,139 @@ fun ChatDetailScreen(
                     CircularProgressIndicator()
                 }
             } else {
-                LazyColumn(
-                    state = listState,
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxWidth()
                 ) {
-                    if (chatState.messages.isEmpty()) {
-                        item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Start your conversation with ${chatState.displayName.ifBlank { chatState.address }}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = cs.onSurfaceVariant
-                                )
+                    LazyColumn(
+                        state = listState,
+                        reverseLayout = true,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = 12.dp,
+                            bottom = 12.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (reversedMessages.isEmpty()) {
+                            item(key = "empty_chat") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Start your conversation with ${chatState.displayName.ifBlank { chatState.address }}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = cs.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = reversedMessages,
+                                key = { _, msg -> msg.id }
+                            ) { index, message ->
+                                val currentDateLabel = formatChatDateDivider(message.timestamp)
+                                val olderMessage = reversedMessages.getOrNull(index + 1)
+                                val olderDateLabel = olderMessage?.let { formatChatDateDivider(it.timestamp) }
+                                val showDateDivider = currentDateLabel != olderDateLabel
+                                val isSelected = message.id in selectedMessageIds
+
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (showDateDivider) {
+                                        DateDividerPill(label = currentDateLabel)
+                                    }
+                                    MessageBubbleItem(
+                                        message = message,
+                                        isSelected = isSelected,
+                                        onClick = {
+                                            if (isSelectionMode) {
+                                                selectedMessageIds = if (isSelected) {
+                                                    selectedMessageIds - message.id
+                                                } else {
+                                                    selectedMessageIds + message.id
+                                                }
+                                            } else if (message.deliveryStatus == SmsDeliveryStatus.FAILED) {
+                                                onRetryMessage(message)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedMessageIds = if (isSelected) {
+                                                selectedMessageIds - message.id
+                                            } else {
+                                                selectedMessageIds + message.id
+                                            }
+                                        },
+                                        onCopyOtp = { onCopyOtp(message) },
+                                        onRetry = { onRetryMessage(message) }
+                                    )
+                                }
                             }
                         }
-                    } else {
-                        itemsIndexed(
-                            items = chatState.messages,
-                            key = { _, msg -> msg.id }
-                        ) { index, message ->
-                            val currentDateLabel = formatChatDateDivider(message.timestamp)
-                            val previousDateLabel = if (index > 0) {
-                                formatChatDateDivider(chatState.messages[index - 1].timestamp)
-                            } else null
+                    }
 
-                            if (currentDateLabel != previousDateLabel) {
-                                DateDividerPill(label = currentDateLabel)
-                            }
-
-                            val isSelected = message.id in selectedMessageIds
-                            MessageBubbleItem(
-                                message = message,
-                                isSelected = isSelected,
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isScrolledUp && reversedMessages.isNotEmpty(),
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = 12.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            SmallFloatingActionButton(
                                 onClick = {
-                                    if (isSelectionMode) {
-                                        selectedMessageIds = if (isSelected) {
-                                            selectedMessageIds - message.id
-                                        } else {
-                                            selectedMessageIds + message.id
-                                        }
-                                    } else if (message.deliveryStatus == SmsDeliveryStatus.FAILED) {
-                                        onRetryMessage(message)
+                                    unreadArrivedWhileScrolledUp = 0
+                                    coroutineScope.launch {
+                                        listState.animateScrollToItem(0)
                                     }
                                 },
-                                onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    selectedMessageIds = if (isSelected) {
-                                        selectedMessageIds - message.id
-                                    } else {
-                                        selectedMessageIds + message.id
-                                    }
-                                },
-                                onCopyOtp = { onCopyOtp(message) },
-                                onRetry = { onRetryMessage(message) }
-                            )
+                                shape = CircleShape,
+                                containerColor = cs.surfaceContainerHigh,
+                                contentColor = cs.primary,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("chat_scroll_to_bottom_fab")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = stringResource(R.string.chat_scroll_to_bottom),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            if (unreadArrivedWhileScrolledUp > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = 2.dp, y = (-2).dp)
+                                        .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                                        .clip(CircleShape)
+                                        .background(cs.primary)
+                                        .padding(horizontal = 4.dp)
+                                        .testTag("chat_scroll_to_bottom_badge"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (unreadArrivedWhileScrolledUp > 9) "9+" else unreadArrivedWhileScrolledUp.toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            lineHeight = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = cs.onPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -603,6 +735,7 @@ fun ChatDetailScreen(
                             onClick = {
                                 val textToSend = draft.trim()
                                 if (textToSend.isNotEmpty()) {
+                                    pendingScrollOnSend = true
                                     onSendMessage(textToSend)
                                     draft = ""
                                 }

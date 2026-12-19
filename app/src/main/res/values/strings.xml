@@ -100,7 +100,15 @@
     <string name="channel_promotions_name">Promotions &amp; Offers</string>
     <string name="channel_promotions_desc">Marketing and bulk sender messages</string>
     <string name="notif_action_mark_read">Mark as Read</string>
+    <string name="notif_action_copy">Copy</string>
+    <string name="notif_action_delete">Delete</string>
     <string name="notif_action_copy_otp">Copy OTP %1$s</string>
+    <string name="notif_otp_title">OTP %1$s</string>
+    <string name="notif_otp_public_title">OTP received</string>
+    <string name="notif_otp_public_text">Unlock to view message</string>
+    <string name="otp_deleted_toast">Message moved to Deleted</string>
+    <string name="otp_lock_screen_title">Show OTP on lock screen</string>
+    <string name="otp_lock_screen_sub">When off, lock screen hides the code and shows \"OTP received\"</string>
     <string name="mms_placeholder_body">Multimedia message (MMS) received</string>
 
     <!-- Status Badges -->
@@ -124,4 +132,5 @@
     <!-- About -->
     <string name="about_description">SMS Organizer keeps your messages tidy. It sorts SMS into Personal, Transactions and Promotions, pulls out OTPs, and turns bills and tickets into reminders. Everything stays on your device; the app uses no internet permission.</string>
     <string name="about_credits">Built in Google Android Studio with support from Claude by Anthropic.</string>
+    <string name="chat_scroll_to_bottom">Scroll to latest messages</string>
 </resources>

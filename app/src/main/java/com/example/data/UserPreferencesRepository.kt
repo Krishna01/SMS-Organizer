@@ -33,6 +33,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_DELETE_OTPS = booleanPreferencesKey("auto_delete_otps")
         val AUTO_MARK_READ_ON_OTP_COPY = booleanPreferencesKey("auto_mark_read_on_otp_copy")
         val SENSITIVE_OTP_CLIPBOARD = booleanPreferencesKey("sensitive_otp_clipboard")
+        val SHOW_OTP_ON_LOCK_SCREEN = booleanPreferencesKey("show_otp_on_lock_screen")
         val LAST_OTP_SWEEP_TS = longPreferencesKey("last_otp_sweep_ts")
         val LAST_OTP_SWEEP_COUNT = intPreferencesKey("last_otp_sweep_count")
         val LAST_BACKUP_TS = longPreferencesKey("last_backup_ts")
@@ -52,6 +53,7 @@ class UserPreferencesRepository(private val context: Context) {
         val autoDelete = prefs[Keys.AUTO_DELETE_OTPS] ?: false
         val autoMarkRead = prefs[Keys.AUTO_MARK_READ_ON_OTP_COPY] ?: true
         val sensitiveClip = prefs[Keys.SENSITIVE_OTP_CLIPBOARD] ?: true
+        val showOnLockScreen = prefs[Keys.SHOW_OTP_ON_LOCK_SCREEN] ?: false
         val lastSweepTs = prefs[Keys.LAST_OTP_SWEEP_TS] ?: 0L
         val lastSweepCount = prefs[Keys.LAST_OTP_SWEEP_COUNT] ?: 0
         val lastBackupTs = prefs[Keys.LAST_BACKUP_TS] ?: 0L
@@ -66,6 +68,7 @@ class UserPreferencesRepository(private val context: Context) {
             autoDeleteOtpsEnabled = autoDelete,
             autoMarkReadOnOtpCopy = autoMarkRead,
             sensitiveOtpClipboard = sensitiveClip,
+            showOtpOnLockScreen = showOnLockScreen,
             lastOtpSweepTimestamp = lastSweepTs,
             lastOtpSweepCount = lastSweepCount,
             lastBackupTimestamp = lastBackupTs,
@@ -96,6 +99,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setSensitiveOtpClipboard(enabled: Boolean) {
         context.smsPrefsDataStore.edit { it[Keys.SENSITIVE_OTP_CLIPBOARD] = enabled }
+    }
+
+    suspend fun setShowOtpOnLockScreen(enabled: Boolean) {
+        context.smsPrefsDataStore.edit { it[Keys.SHOW_OTP_ON_LOCK_SCREEN] = enabled }
     }
 
     suspend fun recordOtpSweep(deletedCount: Int, timestamp: Long = System.currentTimeMillis()) {

@@ -140,7 +140,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                             address = sender,
                             displayName = displayName,
                             body = fullBody,
-                            classification = classification
+                            classification = classification,
+                            showOtpOnLockScreen = prefs.showOtpOnLockScreen
                         )
                     }
                 }

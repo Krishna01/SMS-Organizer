@@ -9,6 +9,7 @@ import androidx.core.app.RemoteInput
 import com.example.R
 import com.example.data.SmsRepository
 import com.example.data.UserPreferencesRepository
+import com.example.data.local.MessageMetaEntity
 import com.example.data.local.OtpRecordEntity
 import com.example.data.local.SmsManagerDatabase
 import kotlinx.coroutines.CoroutineScope
@@ -114,6 +115,61 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 }
             }
 
+            ACTION_DELETE_MESSAGE -> {
+                val address = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
+                val displayName = intent.getStringExtra(EXTRA_DISPLAY_NAME).orEmpty()
+                val body = intent.getStringExtra(EXTRA_BODY).orEmpty()
+                val timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, System.currentTimeMillis())
+                val pendingResult = goAsync()
+                val appContext = context.applicationContext
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val db = SmsManagerDatabase.getInstance(appContext)
+                        val now = System.currentTimeMillis()
+                        if (messageId > 0L) {
+                            val existing = db.messageMetaDao().getBySmsId(messageId)
+                            db.messageMetaDao().upsert(
+                                (existing ?: MessageMetaEntity(
+                                    smsId = messageId,
+                                    threadId = threadId,
+                                    address = address,
+                                    displayName = displayName.ifBlank { address.ifBlank { "Unknown" } },
+                                    body = body,
+                                    timestamp = timestamp,
+                                    isIncoming = true
+                                )).copy(
+                                    displayName = displayName.ifBlank { existing?.displayName ?: address.ifBlank { "Unknown" } },
+                                    isDeleted = true,
+                                    deletedAt = now,
+                                    updatedAt = now
+                                )
+                            )
+                        }
+                        SmsRepository(appContext).markMessageAsReadSync(messageId, threadId)
+                        if (threadId > 0L) {
+                            UserPreferencesRepository(appContext).markThreadsLocallyRead(
+                                mapOf(threadId to maxOf(timestamp, now))
+                            )
+                            db.conversationCacheDao().deleteByThreadIds(listOf(threadId))
+                        } else {
+                            db.conversationCacheDao().clearAll()
+                        }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                appContext,
+                                appContext.getString(R.string.otp_deleted_toast),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    } finally {
+                        if (notificationId >= 0) {
+                            NotificationManagerCompat.from(appContext).cancel(notificationId)
+                        }
+                        pendingResult.finish()
+                    }
+                }
+            }
+
             ACTION_MARK_READ -> {
                 val pendingResult = goAsync()
                 val appContext = context.applicationContext
@@ -196,6 +252,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_MARK_READ = "com.example.action.NOTIFICATION_MARK_READ"
         const val ACTION_COPY_OTP = "com.example.action.NOTIFICATION_COPY_OTP"
+        const val ACTION_DELETE_MESSAGE = "com.example.action.NOTIFICATION_DELETE_MESSAGE"
         const val ACTION_DIRECT_REPLY = "com.example.action.NOTIFICATION_DIRECT_REPLY"
         const val ACTION_REMINDER_SNOOZE = "com.example.action.REMINDER_SNOOZE"
         const val ACTION_REMINDER_COMPLETE = "com.example.action.REMINDER_COMPLETE"

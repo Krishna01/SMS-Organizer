@@ -7,6 +7,17 @@ import com.example.model.TransactionInfo
 import java.util.Locale
 
 /**
+ * Single source of truth for whether an SMS message is eligible for OTP detection.
+ *
+ * TODO: Improve OTP detection later with sender reputation and pattern learning.
+ */
+object OtpDetectionPolicy {
+    private val otpWordRegex = Regex("""\botp\b""", RegexOption.IGNORE_CASE)
+
+    fun isOtpCandidate(body: String): Boolean = otpWordRegex.containsMatchIn(body)
+}
+
+/**
  * 100% offline, compiled Kotlin regex & sender-ID classification engine tuned
  * for Indian DLT headers (e.g., AD-HDFCBK, VM-SBIINB, JM-ZOMATO, VK-ICICIB-T/P/S)
  * as well as global banking, UPI, OTP, marketing, and personal phone formats.
@@ -18,12 +29,6 @@ object SmsClassifierEngine {
 
     // Personal phone number patterns: 10-digit Indian/US numbers or E.164 international numbers (+91..., +1..., etc.)
     private val personalPhoneRegex = Regex("""^(\+?\d{1,3}[\s-]?)?\d{10,12}$""")
-
-    // OTP context & extraction patterns
-    private val otpContextRegex = Regex(
-        """\b(otp|one[\s-]?time[\s-]?(password|passcode|pin|code)|verification\s+code|security\s+code|login\s+code|auth(?:entication)?\s+code|passcode|2fa|mfa|pin\s+to\s+verify|do\s+not\s+share\s+(?:this|it|your\s+(?:otp|code))|valid\s+for\s+\d+\s*(?:min|mins|minutes|sec|secs|seconds))\b""",
-        RegexOption.IGNORE_CASE
-    )
 
     // Strong explicit OTP code capture patterns (ordered from highest confidence to fallback)
     private val otpLabeledPatterns = listOf(
@@ -54,7 +59,7 @@ object SmsClassifierEngine {
 
     // Currency & Amount extraction (Indian Rs./INR/₹ and Global $/€/£/AED/SGD)
     private val currencyAmountRegex = Regex(
-        """(?:(?:INR|Rs\.?|₹|\$|USD|EUR|€|GBP|£|AED|SGD)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?))|(?:([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?)\s*(?:INR|Rs\.?|USD|EUR|GBP))""",
+        """(?:(?:INR|Rs\.?|₹|\$|USD|EUR|€|GBP|£|AED|SGD)\s*(\d+(?:,\d{2,3})*(?:\.\d{1,2})?))|(?:(\d+(?:,\d{2,3})*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|USD|EUR|GBP))""",
         RegexOption.IGNORE_CASE
     )
 
@@ -146,6 +151,8 @@ object SmsClassifierEngine {
     }
 
     fun extractOtp(body: String): String? {
+        if (!OtpDetectionPolicy.isOtpCandidate(body)) return null
+
         // Explicit labeled patterns first
         for (pattern in otpLabeledPatterns) {
             val match = pattern.find(body)
@@ -154,18 +161,15 @@ object SmsClassifierEngine {
                 if (isPlausibleOtp(candidate, body)) return candidate
             }
         }
-        // Fallback: if strong OTP context exists, find a standalone 4-8 digit token
-        if (otpContextRegex.containsMatchIn(body)) {
-            val matches = otpStandaloneCodeRegex.findAll(body)
-                .map { it.groupValues[1] }
-                .filter { isPlausibleOtp(it, body) }
-                .toList()
-            // Prefer 6-digit then 4-digit codes
-            return matches.firstOrNull { it.length == 6 }
-                ?: matches.firstOrNull { it.length == 4 }
-                ?: matches.firstOrNull()
-        }
-        return null
+        // Fallback: once OtpDetectionPolicy confirms OTP eligibility, find a standalone 4-8 digit token
+        val matches = otpStandaloneCodeRegex.findAll(body)
+            .map { it.groupValues[1] }
+            .filter { isPlausibleOtp(it, body) }
+            .toList()
+        // Prefer 6-digit then 4-digit codes
+        return matches.firstOrNull { it.length == 6 }
+            ?: matches.firstOrNull { it.length == 4 }
+            ?: matches.firstOrNull()
     }
 
     private fun isPlausibleOtp(code: String, body: String): Boolean {

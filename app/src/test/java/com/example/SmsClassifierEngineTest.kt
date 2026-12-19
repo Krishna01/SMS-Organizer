@@ -76,4 +76,78 @@ class SmsClassifierEngineTest {
         assertEquals(SmsCategory.PERSONAL, result.category)
         assertTrue(result.isManualOverride)
     }
+
+    @Test
+    fun otpDetection_acceptsMessagesContainingOtpWord() {
+        val labeled = SmsClassifierEngine.classify(
+            address = "AD-HDFCBK",
+            body = "Your OTP for login is 482915. Valid for 5 minutes."
+        )
+        assertEquals(SmsCategory.OTPS, labeled.category)
+        assertEquals("482915", labeled.extractedOtp)
+
+        val lowercase = SmsClassifierEngine.classify(
+            address = "VM-SBIINB",
+            body = "Use otp 9042 to complete your request."
+        )
+        assertEquals(SmsCategory.OTPS, lowercase.category)
+        assertEquals("9042", lowercase.extractedOtp)
+
+        val fallbackStandalone = SmsClassifierEngine.classify(
+            address = "AX-AXISBK",
+            body = "OTP alert: please share nowhere 739104 for card authentication."
+        )
+        assertEquals(SmsCategory.OTPS, fallbackStandalone.category)
+        assertEquals("739104", fallbackStandalone.extractedOtp)
+    }
+
+    @Test
+    fun otpDetection_rejectsMessagesWithoutOtpWord() {
+        val negatives = listOf(
+            "123456 is your verification code for logging in.",
+            "Your security code is 654321. Do not share this code with anyone.",
+            "Your one-time password is 482910. Valid for 5 mins.",
+            "Use passcode 778899 to complete sign in.",
+            "Your 2FA login code is 334455.",
+            "G-912345 is your Google verification code.",
+            "Connect to hotspot 123456 for free Wi-Fi."
+        )
+        for (body in negatives) {
+            assertNull("Expected null OTP for: $body", SmsClassifierEngine.extractOtp(body))
+            val result = SmsClassifierEngine.classify(address = "AD-TESTCO", body = body)
+            assertNull("Expected null extractedOtp for: $body", result.extractedOtp)
+            assertTrue("Expected non-OTPS category for: $body", result.category != SmsCategory.OTPS)
+        }
+    }
+
+    @Test
+    fun otpDetection_bankAlertWithoutOtpIsNotOtp() {
+        val result = SmsClassifierEngine.classify(
+            address = "AD-HDFCBK",
+            body = "HDFC Bank: Avl Bal for A/C XX4821 is Rs. 25,400.00. Do not share your PIN or code with anyone."
+        )
+        assertEquals(SmsCategory.TRANSACTIONS, result.category)
+        assertNull(result.extractedOtp)
+    }
+
+    @Test
+    fun amountExtraction_parsesPlainAndGroupedPrefixAndSuffixAmounts() {
+        val cases = listOf(
+            "Debited Rs.1500 from A/C XX1234 via UPI." to "₹1500",
+            "Debited Rs 1500 from A/C XX1234." to "₹1500",
+            "Debited INR 15000.00 from A/C XX1234." to "₹15000.00",
+            "Credited Rs 1,23,456.78 to your A/C XX5678." to "₹1,23,456.78",
+            "Paid ₹25000.50 via UPI." to "₹25000.50",
+            "Received 15000.00 INR in your bank account." to "₹15000.00",
+            "Debited 1,23,456.78 Rs. from A/C XX1234." to "₹1,23,456.78",
+            "Spent 2500 Rs at store." to "₹2500",
+            "Debited USD 1,234.56 from card ending 4455." to "USD 1,234.56",
+            "Paid 1500.00 EUR for subscription txn." to "1500.00 EUR",
+            "Credited Rs. 1,000,000.99 via NEFT." to "₹1,000,000.99"
+        )
+        for ((body, expectedAmount) in cases) {
+            val info = SmsClassifierEngine.extractTransactionInfo("AD-HDFCBK", body)
+            assertEquals("Failed for body: $body", expectedAmount, info?.amountDisplay)
+        }
+    }
 }

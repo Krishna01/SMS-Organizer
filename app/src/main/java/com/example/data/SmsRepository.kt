@@ -17,6 +17,7 @@ import android.util.Log
 import com.example.data.local.MessageMetaEntity
 import com.example.data.local.SenderMetaEntity
 import com.example.domain.SmsClassifierEngine
+import com.example.domain.sortConversationThreads
 import com.example.model.ContactItem
 import com.example.model.ConversationThread
 import com.example.model.OtpListItem
@@ -29,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -70,10 +72,17 @@ class SmsRepository(private val context: Context) {
 
     private val contactNameCache = ConcurrentHashMap<String, Pair<String, Boolean>>()
 
-    fun observeSmsDatabaseChanges(): Flow<Unit> = callbackFlow {
+    fun observeSmsDatabaseChanges(): Flow<Unit> =
+        observeSmsDatabaseUriChanges().map { }
+
+    fun observeSmsDatabaseUriChanges(): Flow<Uri?> = callbackFlow {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                trySend(Unit)
+                trySend(null)
+            }
+
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                trySend(uri)
             }
         }
         val uris = listOf(
@@ -85,10 +94,34 @@ class SmsRepository(private val context: Context) {
                 context.contentResolver.registerContentObserver(uri, true, observer)
             }
         }
-        trySend(Unit)
         awaitClose {
             runCatching { context.contentResolver.unregisterContentObserver(observer) }
         }
+    }
+
+    suspend fun resolveThreadIdForUri(uri: Uri): Long? = withContext(Dispatchers.IO) {
+        if (!DefaultSmsRoleHelper.hasReadSmsPermission(context)) return@withContext null
+        val segments = uri.pathSegments
+        val convIndex = segments.indexOf("conversations")
+        if (convIndex >= 0 && convIndex + 1 < segments.size) {
+            return@withContext segments[convIndex + 1].toLongOrNull()?.takeIf { it > 0L }
+        }
+        if (uri.authority == Telephony.Sms.CONTENT_URI.authority) {
+            val smsId = uri.lastPathSegment?.toLongOrNull()?.takeIf { it > 0L }
+                ?: return@withContext null
+            return@withContext runCatching {
+                context.contentResolver.query(
+                    Telephony.Sms.CONTENT_URI,
+                    arrayOf(Telephony.Sms.THREAD_ID),
+                    "${Telephony.Sms._ID} = ?",
+                    arrayOf(smsId.toString()),
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getLong(0).takeIf { it > 0L } else null
+                }
+            }.getOrNull()
+        }
+        null
     }
 
     fun resolveContactInfo(address: String): Pair<String, Boolean> {
@@ -141,8 +174,60 @@ class SmsRepository(private val context: Context) {
         localUnreadThreadIds: Set<Long> = emptySet(),
         includeHidden: Boolean = false
     ): List<ConversationThread> = withContext(Dispatchers.IO) {
+        queryConversationsInternal(
+            manualOverrides = manualOverrides,
+            senderMetaByNormalized = senderMetaByNormalized,
+            messageMetaBySmsId = messageMetaBySmsId,
+            otpSmsIds = otpSmsIds,
+            reminderSmsIds = reminderSmsIds,
+            reminderThreadIds = reminderThreadIds,
+            localReadTimestamps = localReadTimestamps,
+            localUnreadThreadIds = localUnreadThreadIds,
+            includeHidden = includeHidden,
+            filterThreadId = null
+        )
+    }
+
+    suspend fun loadSingleConversation(
+        threadId: Long,
+        manualOverrides: Map<String, SmsCategory>,
+        senderMetaByNormalized: Map<String, SenderMetaEntity> = emptyMap(),
+        messageMetaBySmsId: Map<Long, MessageMetaEntity> = emptyMap(),
+        otpSmsIds: Set<Long> = emptySet(),
+        reminderSmsIds: Set<Long> = emptySet(),
+        reminderThreadIds: Set<Long> = emptySet(),
+        localReadTimestamps: Map<Long, Long> = emptyMap(),
+        localUnreadThreadIds: Set<Long> = emptySet(),
+        includeHidden: Boolean = false
+    ): ConversationThread? = withContext(Dispatchers.IO) {
+        queryConversationsInternal(
+            manualOverrides = manualOverrides,
+            senderMetaByNormalized = senderMetaByNormalized,
+            messageMetaBySmsId = messageMetaBySmsId,
+            otpSmsIds = otpSmsIds,
+            reminderSmsIds = reminderSmsIds,
+            reminderThreadIds = reminderThreadIds,
+            localReadTimestamps = localReadTimestamps,
+            localUnreadThreadIds = localUnreadThreadIds,
+            includeHidden = includeHidden,
+            filterThreadId = threadId
+        ).firstOrNull()
+    }
+
+    private fun queryConversationsInternal(
+        manualOverrides: Map<String, SmsCategory>,
+        senderMetaByNormalized: Map<String, SenderMetaEntity>,
+        messageMetaBySmsId: Map<Long, MessageMetaEntity>,
+        @Suppress("UNUSED_PARAMETER") otpSmsIds: Set<Long>,
+        reminderSmsIds: Set<Long>,
+        reminderThreadIds: Set<Long>,
+        localReadTimestamps: Map<Long, Long>,
+        localUnreadThreadIds: Set<Long>,
+        includeHidden: Boolean,
+        filterThreadId: Long?
+    ): List<ConversationThread> {
         if (!DefaultSmsRoleHelper.hasReadSmsPermission(context)) {
-            return@withContext emptyList()
+            return emptyList()
         }
 
         val projection = arrayOf(
@@ -174,13 +259,15 @@ class SmsRepository(private val context: Context) {
         )
 
         val threadMap = LinkedHashMap<Long, ThreadAccumulator>()
+        val selection = if (filterThreadId != null) "${Telephony.Sms.THREAD_ID} = ?" else null
+        val selectionArgs = if (filterThreadId != null) arrayOf(filterThreadId.toString()) else null
 
         runCatching {
             context.contentResolver.query(
                 Telephony.Sms.CONTENT_URI,
                 projection,
-                null,
-                null,
+                selection,
+                selectionArgs,
                 "${Telephony.Sms.DATE} DESC"
             )?.use { cursor ->
                 val idIdx = cursor.getColumnIndexOrThrow(Telephony.Sms._ID)
@@ -239,7 +326,7 @@ class SmsRepository(private val context: Context) {
                             latestTransaction = if (isIncoming) classification.transactionInfo else null,
                             latestCategory = classification.category,
                             isManualOverride = classification.isManualOverride,
-                            hasOtp = !incomingOtp.isNullOrBlank() || (smsId in otpSmsIds),
+                            hasOtp = !incomingOtp.isNullOrBlank(),
                             hasStarred = msgMeta?.isStarred == true,
                             hasReminder = (msgMeta?.hasReminder == true) ||
                                 (smsId in reminderSmsIds) ||
@@ -251,11 +338,6 @@ class SmsRepository(private val context: Context) {
                         if (isIncoming && !isRead) {
                             acc.unreadCount += 1
                         }
-                        if (!acc.hasOtp && isIncoming) {
-                            if (smsId in otpSmsIds || SmsClassifierEngine.extractOtp(body) != null) {
-                                acc.hasOtp = true
-                            }
-                        }
                         if (msgMeta?.isStarred == true) acc.hasStarred = true
                         if (msgMeta?.hasReminder == true || smsId in reminderSmsIds) acc.hasReminder = true
                     }
@@ -265,49 +347,41 @@ class SmsRepository(private val context: Context) {
             Log.e(TAG, "Failed querying conversations", e)
         }
 
-        threadMap.values.map { acc ->
-            val (displayName, isSavedContact) = resolveContactInfo(acc.address)
-            val senderMeta = senderMetaByNormalized[acc.normalizedAddress]
-            val finalUnreadCount = if (acc.threadId in localUnreadThreadIds) {
-                maxOf(acc.unreadCount, 1)
-            } else {
-                acc.unreadCount
-            }
-            ConversationThread(
-                threadId = acc.threadId,
-                address = acc.address,
-                normalizedAddress = acc.normalizedAddress,
-                displayName = displayName,
-                isSavedContact = isSavedContact,
-                latestSnippet = acc.latestBody.replace('\n', ' ').trim(),
-                timestamp = acc.latestTimestamp,
-                unreadCount = finalUnreadCount,
-                messageCount = acc.messageCount,
-                category = acc.latestCategory ?: SmsCategory.PERSONAL,
-                isManualOverride = acc.isManualOverride,
-                latestOtp = acc.latestOtp,
-                latestTransaction = acc.latestTransaction,
-                isPinned = senderMeta?.isPinned == true,
-                pinnedAt = senderMeta?.pinnedAt ?: 0L,
-                isMuted = senderMeta?.isMuted == true,
-                isBlocked = senderMeta?.isBlocked == true,
-                isArchived = senderMeta?.isArchived == true,
-                hasOtp = acc.hasOtp,
-                hasStarred = acc.hasStarred,
-                hasReminder = acc.hasReminder,
-                latestSmsId = acc.latestSmsId,
-                latestBody = acc.latestBody
-            )
-        }.sortedWith(
-            compareByDescending<ConversationThread> {
-                it.isPinned && (it.category == SmsCategory.PERSONAL || it.category == SmsCategory.TRANSACTIONS)
-            }.thenByDescending {
-                if (it.isPinned && (it.category == SmsCategory.PERSONAL || it.category == SmsCategory.TRANSACTIONS)) {
-                    it.pinnedAt
+        return sortConversationThreads(
+            threadMap.values.map { acc ->
+                val (displayName, isSavedContact) = resolveContactInfo(acc.address)
+                val senderMeta = senderMetaByNormalized[acc.normalizedAddress]
+                val finalUnreadCount = if (acc.threadId in localUnreadThreadIds) {
+                    maxOf(acc.unreadCount, 1)
                 } else {
-                    0L
+                    acc.unreadCount
                 }
-            }.thenByDescending { it.timestamp }
+                ConversationThread(
+                    threadId = acc.threadId,
+                    address = acc.address,
+                    normalizedAddress = acc.normalizedAddress,
+                    displayName = displayName,
+                    isSavedContact = isSavedContact,
+                    latestSnippet = acc.latestBody.replace('\n', ' ').trim(),
+                    timestamp = acc.latestTimestamp,
+                    unreadCount = finalUnreadCount,
+                    messageCount = acc.messageCount,
+                    category = acc.latestCategory ?: SmsCategory.PERSONAL,
+                    isManualOverride = acc.isManualOverride,
+                    latestOtp = acc.latestOtp,
+                    latestTransaction = acc.latestTransaction,
+                    isPinned = senderMeta?.isPinned == true,
+                    pinnedAt = senderMeta?.pinnedAt ?: 0L,
+                    isMuted = senderMeta?.isMuted == true,
+                    isBlocked = senderMeta?.isBlocked == true,
+                    isArchived = senderMeta?.isArchived == true,
+                    hasOtp = acc.hasOtp,
+                    hasStarred = acc.hasStarred,
+                    hasReminder = acc.hasReminder,
+                    latestSmsId = acc.latestSmsId,
+                    latestBody = acc.latestBody
+                )
+            }
         )
     }
 
@@ -405,7 +479,7 @@ class SmsRepository(private val context: Context) {
                         isArchived = meta?.isArchived == true,
                         isDeleted = meta?.isDeleted == true,
                         hasReminder = (meta?.hasReminder == true) || (id in reminderSmsIds),
-                        hasOtp = !extractedOtp.isNullOrBlank() || (id in otpSmsIds)
+                        hasOtp = !extractedOtp.isNullOrBlank()
                     )
                 }
             }

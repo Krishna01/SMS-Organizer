@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Snooze
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,10 +48,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +70,7 @@ import com.example.R
 import com.example.data.local.ReminderEntity
 import com.example.domain.ReminderType
 import com.example.sms.worker.ReminderNotificationScheduleCalculator
+import com.example.ui.components.CompactActionPill
 import com.example.ui.theme.AmountBadgeTextStyle
 import com.example.ui.theme.LocalSmsSemanticColors
 import com.example.ui.theme.TimestampMonoStyle
@@ -443,7 +441,7 @@ private fun ReminderCard(
     }
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (reminder.isCompleted) cs.surfaceContainerLow else cs.surface
         ),
@@ -453,27 +451,27 @@ private fun ReminderCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = reminder.threadId > 0L || reminder.address.isNotBlank(), onClick = onClick)
             .testTag("reminder_card_${reminder.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(11.dp),
                     color = iconContainer,
-                    modifier = Modifier.size(42.dp)
+                    modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = reminderTypeIcon(reminderType),
                             contentDescription = reminderType.label,
                             tint = iconTint,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -516,7 +514,7 @@ private fun ReminderCard(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = buildString {
                             append(reminder.displayName.ifBlank { reminder.address })
@@ -531,16 +529,16 @@ private fun ReminderCard(
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Schedule,
                             contentDescription = null,
                             tint = if (isOverdue && !reminder.isCompleted) cs.error else cs.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = if (reminderType.isBill) "Due $dateLabel" else dateLabel,
@@ -559,14 +557,14 @@ private fun ReminderCard(
                 isSnoozed
 
             if (hasPills) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (!reminder.amountDisplay.isNullOrBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(7.dp),
                             color = if (reminderType.isBill) semantics.debitContainer else cs.secondaryContainer
                         ) {
                             Text(
@@ -575,9 +573,11 @@ private fun ReminderCard(
                                 } else {
                                     reminder.amountDisplay
                                 },
-                                style = AmountBadgeTextStyle,
+                                style = AmountBadgeTextStyle.copy(
+                                    fontSize = MaterialTheme.typography.labelSmall.fontSize
+                                ),
                                 color = if (reminderType.isBill) semantics.onDebitContainer else cs.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
                     }
@@ -657,7 +657,7 @@ private fun ReminderCard(
             }
 
             if (reminder.subtitle.isNotBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = reminder.subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -667,61 +667,43 @@ private fun ReminderCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             var snoozeMenuExpanded by remember(reminder.id) { mutableStateOf(false) }
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (!reminder.isCompleted) {
-                    FilledTonalButton(
+                    CompactActionPill(
+                        text = if (reminderType.isBill) {
+                            stringResource(R.string.reminder_mark_paid)
+                        } else {
+                            stringResource(R.string.reminder_mark_done)
+                        },
                         onClick = onMarkCompleted,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("reminder_complete_btn_${reminder.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (reminderType.isBill) {
-                                stringResource(R.string.reminder_mark_paid)
-                            } else {
-                                stringResource(R.string.reminder_mark_done)
-                            },
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
+                        containerColor = semantics.creditContainer,
+                        contentColor = semantics.onCreditContainer,
+                        leadingIcon = Icons.Filled.CheckCircle,
+                        border = BorderStroke(1.dp, semantics.onCreditContainer.copy(alpha = 0.18f)),
+                        cornerRadius = 9.dp,
+                        testTag = "reminder_complete_btn_${reminder.id}"
+                    )
 
                     Box {
-                        OutlinedButton(
+                        CompactActionPill(
+                            text = stringResource(R.string.reminder_snooze),
                             onClick = { snoozeMenuExpanded = true },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("reminder_snooze_btn_${reminder.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Snooze,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.reminder_snooze),
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.ArrowDropDown,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                            containerColor = cs.surface,
+                            contentColor = cs.onSurface,
+                            leadingIcon = Icons.Filled.Snooze,
+                            trailingIcon = Icons.Filled.ArrowDropDown,
+                            border = BorderStroke(1.dp, cs.outlineVariant),
+                            cornerRadius = 9.dp,
+                            testTag = "reminder_snooze_btn_${reminder.id}"
+                        )
 
                         DropdownMenu(
                             expanded = snoozeMenuExpanded,
@@ -752,41 +734,27 @@ private fun ReminderCard(
                         }
                     }
                 } else {
-                    TextButton(
+                    CompactActionPill(
+                        text = stringResource(R.string.reminder_reopen),
                         onClick = onReopen,
-                        modifier = Modifier.testTag("reminder_reopen_btn_${reminder.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Replay,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.reminder_reopen))
-                    }
+                        containerColor = cs.secondaryContainer,
+                        contentColor = cs.onSecondaryContainer,
+                        leadingIcon = Icons.Filled.Replay,
+                        cornerRadius = 9.dp,
+                        testTag = "reminder_reopen_btn_${reminder.id}"
+                    )
                 }
 
-                FilledTonalButton(
+                CompactActionPill(
+                    text = stringResource(R.string.reminder_ignore),
                     onClick = onIgnore,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = cs.error,
-                        contentColor = cs.onError
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("reminder_ignore_btn_${reminder.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Block,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.reminder_ignore),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
+                    containerColor = semantics.debitContainer,
+                    contentColor = semantics.onDebitContainer,
+                    leadingIcon = Icons.Filled.Block,
+                    border = BorderStroke(1.dp, semantics.onDebitContainer.copy(alpha = 0.18f)),
+                    cornerRadius = 9.dp,
+                    testTag = "reminder_ignore_btn_${reminder.id}"
+                )
             }
         }
     }
